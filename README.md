@@ -295,6 +295,19 @@ needs no rule because its zero value is `None`.
 | `LSF0103` | Error | `[AsyncResult<TFailure>]` on a type that is not a top-level partial struct with one type parameter |
 | `LSF0104` | Error | `[MonadTransformer]` on a type that is not a top-level partial record struct wrapping `Outer<Option<T>>` or `Outer<Result<T, E>>` |
 | `LSF0105` | Error | `[MonadTransformer]` over an outer monad the generator cannot wrap a value in, without a `Pure` declared |
+| `LSF0106` | Error | `[MirrorFSharpUnion]` on a type that is not a union declaration |
+| `LSF0107` | Error | a mirroring project that does not reference FSharp.Core |
+| `LSF0110` | Error | `[MirrorFSharpUnion(typeof(T))]` where `T` is not an F# union |
+| `LSF0111` | Error | a mirror that omits an F# case |
+| `LSF0112` | Error | a mirror that declares a case the F# union does not have |
+| `LSF0113` | Error | a case payload that differs, or that the mirror cannot contain |
+| `LSF0114` | Error | a payload that F# may leave null, or that is oblivious |
+| `LSF0115` | Error | a recursive union whose mirror case is a value type |
+| `LSF0116` | Error | a union that represents a case as null |
+| `LSF0117` | Error | a union with custom equality or comparison |
+| `LSF0118` | Error | a generic or struct F# union |
+| `LSF0119` | Warning | a single-case union, which is not a choice |
+| `LSF0120` | Warning | a `unit` payload, which carries no information |
 
 A suppressor clears CA2012 on query expressions that produce a `ValueTask` of an
 `Option` or `Result`: `await (from ... select ...)` consumes the task once, but the
@@ -728,6 +741,28 @@ ASP.NET Core and Blazor adapters are not included in this package.
 The public API is documented with XML comments. IDEs show these descriptions
 for library symbols, and the generated XML documentation ships in the NuGet
 package.
+
+### F# union mirrors
+
+A union that crosses the C#/F# boundary gets a hand-written C# mirror and
+generated conversions. A union that is used on one side only needs neither.
+
+```csharp
+// F# side: type Preference = Like | Curious | Dislike
+[MirrorFSharpUnion(typeof(Shop.Domain.Preference))]
+public union Preference(Like, Curious, Dislike);
+
+var domain = liked.ToFSharp();      // Shop.Domain.Preference
+var mirror = domain.FromFSharp();   // Preference
+```
+
+The generator checks the two declarations against each other and fails the build
+when they disagree, so a case cannot be forgotten or invented. Two F# cases with
+the same payload type stay distinct, because the tag is the discriminator and
+the case type is the name. Conversion switches on the F# tag: no reflection, and
+a nullary conversion allocates nothing. See
+[`docs/union-mirroring.md`](docs/union-mirroring.md) for the supported subset and
+the full diagnostic list.
 
 ## Create a NuGet package
 

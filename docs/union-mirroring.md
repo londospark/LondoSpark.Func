@@ -125,6 +125,11 @@ For `type Payload = Text of string | Count of int | Both of name: string * count
 Nullary cases have no nested type. Field-bearing cases do. That is already "one
 type per case", which is the model C# 15 unions use.
 
+A field-bearing case type **inherits** the union's `Tag` and `Is<Case>`
+properties, so its payload must be read from declared members only. Reading
+`GetProperties()` without `DeclaredOnly` returns the whole union surface, which
+is why the generator reads `GetMembers()`.
+
 A union with a **single case** needs no tag, and F# may omit the `Tags` type
 entirely. The generator falls back to the generated `New<Case>` factory, which
 still names the case. A union with one case is reported as `LSF0119` anyway,
@@ -143,11 +148,11 @@ aspirational.
 
 ### 4.4 Pinning the contract
 
-`tests/LondoSpark.Func.FSharp.Compatibility` must assert the rows in 4.2 and
-4.3 by reflection over a fixture union: `CompilationMapping` is `SumType`,
-`Tags` holds the expected constants, each field-bearing case has a nested type
-with the expected members, and `string | null` is `Annotated`. A change in the
-F# compiler then fails this test instead of corrupting generated code.
+`tests/LondoSpark.Func.Tests` must assert the rows in 4.2 and 4.3 by reflection
+over a fixture union: `CompilationMapping` is `SumType`, `Tags` holds the
+expected constants, each field-bearing case has a nested type with the expected
+members, and `string | null` is `Annotated`. A change in the F# compiler then
+fails this test instead of corrupting generated code.
 
 ## 5. Nullability policy
 
@@ -488,8 +493,8 @@ constructing the union itself.
 4. **Nullness tests**: a `string | null` fixture field reports `LSF0114`; an
    oblivious field, such as an open generic payload, reports `LSF0114` too.
 5. **Metadata contract tests**: the rows in 4.2 and 4.3, asserted by reflection
-   in `tests/LondoSpark.Func.FSharp.Compatibility`, so an F# upgrade that
-   changes the representation fails here.
+   in `tests/LondoSpark.Func.Tests`, so an F# upgrade that changes the
+   representation fails here.
 6. **Allocation test**: the benchmark assertion from section 10, mirrored as a
    unit test in `AllocationTests` where practical.
 
