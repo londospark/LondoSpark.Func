@@ -298,6 +298,7 @@ needs no rule because its zero value is `None`.
 | `LSF0105` | Error | `[MonadTransformer]` over an outer monad the generator cannot wrap a value in, without a `Pure` declared |
 | `LSF0106` | Error | `[MirrorFSharpUnion]` on a type that is not a union declaration |
 | `LSF0107` | Error | a mirroring project that does not reference FSharp.Core |
+| `LSF0108` | Error | an option payload mirrored without `LondoSpark.Func.FSharp` |
 | `LSF0110` | Error | `[MirrorFSharpUnion(typeof(T))]` where `T` is not an F# union |
 | `LSF0111` | Error | a mirror that omits an F# case |
 | `LSF0112` | Error | a mirror that declares a case the F# union does not have |
@@ -760,7 +761,8 @@ var mirror = domain.FromFSharp();   // Preference
 The generator checks the two declarations against each other and fails the build
 when they disagree, so a case cannot be forgotten or invented. Two F# cases with
 the same payload type stay distinct, because the tag is the discriminator and
-the case type is the name. Conversion switches on the F# tag: no reflection, and
+the case type is the name. An F# `option` payload crosses as `Option<T>` rather
+than a nullable payload. Conversion switches on the F# tag: no reflection, and
 a nullary conversion allocates nothing. See
 [`docs/union-mirroring.md`](docs/union-mirroring.md) for the supported subset and
 the full diagnostic list.

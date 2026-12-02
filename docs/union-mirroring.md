@@ -303,16 +303,16 @@ payloads.
 A mirrored payload must be one of:
 
 - a C# primitive or BCL value type (`int`, `long`, `decimal`, `bool`, `Guid`,
-  `DateTimeOffset`, `TimeSpan`, …);
+  `DateTimeOffset`, `TimeSpan`, …), or an enum;
 - `string`, non-null;
-- another type that is itself explicitly mirrored in the same compilation;
-- `LondoSpark.Func.Option<T>` or `Result<TSuccess, TFailure>` with contained
-  arguments;
-- `ImmutableArray<T>` with a contained argument.
+- an F# `option` or `voption` whose element is itself contained. It crosses as
+  `LondoSpark.Func.Option<T>` through the F# adapter, so absence never becomes a
+  nullable payload.
 
-Anything else is `LSF0113`. This prevents the generator from transitively
-mirroring FSharp.Core: an F# `list` is a union, and following it would drag in
-the whole world.
+Anything else is `LSF0113`. The generator does not follow a payload into another
+union, a collection, or `Result`: an F# `list` is itself a union, and following
+it would drag in FSharp.Core one type at a time. Those are left for a later
+version so containment stays predictable.
 
 ### Field names
 
@@ -360,6 +360,7 @@ Numbering continues the generator band after `LSF0100`–`LSF0105`.
 | -- | -------- | ---------- | ----------- |
 | `LSF0106` | Error | the mirror is not a union declaration | not a value type, or no public one-parameter constructors |
 | `LSF0107` | Error | the project does not reference FSharp.Core | `CompilationMappingAttribute` does not resolve |
+| `LSF0108` | Error | an option payload is mirrored without the F# adapter | `LondoSpark.Func.FSharp.FSharpOptionExtensions` does not resolve |
 | `LSF0110` | Error | the mirrored type is not an F# union | no `CompilationMapping` with `SumType`, or the type is not public |
 | `LSF0111` | Error | the mirror omits an F# case | an F# case name has no declared case type |
 | `LSF0112` | Error | the mirror declares a case the union does not have | a declared case name is absent from the union |
@@ -517,19 +518,21 @@ Later slices, in order: field-bearing cases and payload containment; the
 nullability rule; the recursive, `UseNullAsTrueValue`, custom-equality, generic,
 and struct diagnostics; the metadata contract test; the benchmark.
 
-## 13. Open decisions
+## 13. Deferred
 
-- **Generated class `PreferenceMirror` versus `partial` union members.** The
-  static class is known to work. Adding instance members to a `partial union`
-  declaration needs verifying against the compiler before it is adopted.
-- **Whether `Option<T>` payloads are mirrored or passed through by reference.**
-  Passing through avoids boxing a `Some` payload but makes the F# side consume
-  a C# type rather than its own `option`.
+- **`partial union` members.** The generated conversions stay in a
+  `PreferenceMirror` static class. Extension methods already read as instance
+  calls, and the union stays a plain data type with no boundary code on it.
+- **Transitive payload containment.** Another mirrored union, `Result`,
+  collections, and `ImmutableArray` are not accepted as payloads yet.
+- **Struct and generic F# unions.** Both have representations that need a
+  second adapter; they are rejected with `LSF0118`.
+- **Single-case unions as record mirrors.** `LSF0119` is advisory; the mirror is
+  still a union with one case.
 
-Case types are settled: `readonly record struct` by default, including cases
-with a `string` field, because a struct holding a reference is the same size as
-the reference and avoids a class allocation. Use `sealed record` only when a
-case carries a payload large enough that inlining it would bloat the union.
+`Option<T>` payloads are settled: an F# `option` or `voption` crosses as
+`LondoSpark.Func.Option<T>` through the F# adapter, so absence is never a
+nullable payload.
 
 ## 14. Decision log
 
@@ -559,3 +562,12 @@ case carries a payload large enough that inlining it would bloat the union.
   `CompilationMappingAttribute` does not resolve and the union is
   indistinguishable from an ordinary type. `LSF0107` says so instead of
   reporting the misleading `LSF0110`.
+- **The conversions stay in a static `…Mirror` class.** Extension methods
+  already read as instance calls, and the union remains a plain data type.
+- **An F# `option` payload crosses as `Option<T>`.** It is the one reference
+  payload whose nullability is already handled: `None` is a null reference in
+  F#, and the adapter converts it, so `LSF0114` does not fire and the C# side
+  never sees a nullable payload.
+- **Case types are `readonly record struct` by default.** A struct holding a
+  reference is the same size as the reference and allocates nothing, so a
+  `string` payload does not justify a class.
