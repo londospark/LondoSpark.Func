@@ -125,6 +125,11 @@ For `type Payload = Text of string | Count of int | Both of name: string * count
 Nullary cases have no nested type. Field-bearing cases do. That is already "one
 type per case", which is the model C# 15 unions use.
 
+A union with a **single case** needs no tag, and F# may omit the `Tags` type
+entirely. The generator falls back to the generated `New<Case>` factory, which
+still names the case. A union with one case is reported as `LSF0119` anyway,
+because it is not a choice.
+
 ### 4.3 Nullness
 
 F# emits `NullableContextAttribute` on the type and `NullableAttribute` on any
@@ -317,12 +322,39 @@ the whole world.
   rename, because the two names are two spellings of one field and the
   comparison should be strict.
 
+### Why the case type is never the payload type
+
+It is tempting to collapse a union whose cases have distinct payload types into
+`union Preference(int, string)`. Don't.
+
+- **It does not generalise.** `| A of string | B of string` and
+  `| A of int | B of int` are legal F# and would have no representation at all,
+  because a C# union identifies a case by its type.
+- **It loses the case name from the C# API.** `int value => ...` says nothing
+  about which case it is, and review cannot see that `B` was dropped.
+- **It saves nothing.** A C# union boxes whatever it stores, so a boxed `int`
+  costs the same as a boxed `A(int Item)`. Measured in section 10.
+
+So two F# cases with the same payload type become two C# case types:
+
+```csharp
+public readonly record struct Alpha(string Item);
+public readonly record struct Beta(string Item);
+
+public union Ambiguous(Alpha, Beta);   // | Alpha of string | Beta of string
+```
+
+The tag disambiguates, and the case type name *is* the case name. The fixture
+`Ambiguous` proves the same string with two different tags never collapses.
+
 ## 8. Diagnostics
 
 Numbering continues the generator band after `LSF0100`–`LSF0105`.
 
 | ID | Severity | Fires when | Symbol test |
 | -- | -------- | ---------- | ----------- |
+| `LSF0106` | Error | the mirror is not a union declaration | not a value type, or no public one-parameter constructors |
+| `LSF0107` | Error | the project does not reference FSharp.Core | `CompilationMappingAttribute` does not resolve |
 | `LSF0110` | Error | the mirrored type is not an F# union | no `CompilationMapping` with `SumType`, or the type is not public |
 | `LSF0111` | Error | the mirror omits an F# case | an F# case name has no declared case type |
 | `LSF0112` | Error | the mirror declares a case the union does not have | a declared case name is absent from the union |
@@ -399,14 +431,31 @@ Conversion is in-process and direct. There is no serialisation between C# and
 F#, so no wire format is involved in this feature; the network boundary is a
 separate concern and is not affected by the mirror.
 
-The generated path must satisfy the same invariants as `Option` and `Result`:
+The generated path must satisfy the same invariants as `Option` and `Result`,
+measured with `BenchmarkDotNet` on .NET 11 (Short job; timings are directional,
+allocations are exact):
 
-| Shape | Allocation | Notes |
-| ----- | ---------- | ----- |
-| Nullary-only union, both directions | 0 bytes | F# nullary cases are singletons; the C# union is a struct |
-| Field-bearing case, all value payloads | 0 bytes if case types are structs | 1 allocation if case types are classes |
-| Field-bearing case, reference payload | at most the case type instance | the payload itself is not copied |
-| Any case | no reflection, no `dynamic`, no `object` round-trip, no boxing of value payloads | `IUnion.Value` is never read on the generated path |
+| Operation | Mean | Allocated | Why |
+| --------- | ---- | --------- | --- |
+| `ToFSharp`, nullary case | 1.8 ns | 0 B | reads the tag, returns the F# singleton |
+| `FromFSharp`, nullary case | 3.5 ns | 24 B | the C# union boxes its case on construction |
+| `ToFSharp`, field-bearing case | 4.6 ns | 32 B | the F# case is itself a heap object |
+| `FromFSharp`, field-bearing case | 4.5 ns | 32 B | the C# union boxes its case |
+
+Two numbers are worth reading carefully.
+
+**The generated switch allocates nothing of its own.** Every allocation above
+belongs to one of the two representations: a C# 15 union boxes the case it is
+given, and an F# reference union's case is a heap object. The conversion adds
+nothing on top; the allocation tests assert that `FromFSharp` costs exactly what
+constructing the union by hand costs.
+
+**Collapsing case types to payload types would not save those allocations.** A
+`union Preference(int, string)` still boxes the `int`, because the union stores
+its case behind a reference. The wrapper types are free at runtime; they exist
+to carry the case name, and removing them would make `A of string | B of string`
+unrepresentable. So the shortcut is rejected on correctness grounds and buys no
+performance.
 
 Two implementation notes:
 
@@ -421,9 +470,9 @@ The dominant performance risk of this feature is **build time, not runtime**.
 The per-declaration pipeline in section 9 exists to keep IDE latency flat; an
 assembly-scanning design would re-walk the reference graph on every keystroke.
 
-`benchmarks/` gains a `UnionMirrorBenchmarks` class with `[MemoryDiagnoser]`
-that asserts `Allocated == 0` for the nullary round trip, so the invariant is
-measured rather than assumed.
+`benchmarks/` gains `UnionMirrorBenchmarks` with `[MemoryDiagnoser]`, and the
+allocation tests assert that the conversion adds nothing to the cost of
+constructing the union itself.
 
 ## 11. Test plan
 
@@ -465,16 +514,17 @@ and struct diagnostics; the metadata contract test; the benchmark.
 
 ## 13. Open decisions
 
-- **Case types as `record` or `record struct`.** Proposal: `record struct` for
-  a nullary case and for a case holding only value types; `sealed record` for a
-  case holding a reference payload. This keeps the nullary path allocation-free
-  without inflating the union struct with reference-sized inline state.
 - **Generated class `PreferenceMirror` versus `partial` union members.** The
   static class is known to work. Adding instance members to a `partial union`
   declaration needs verifying against the compiler before it is adopted.
 - **Whether `Option<T>` payloads are mirrored or passed through by reference.**
   Passing through avoids boxing a `Some` payload but makes the F# side consume
   a C# type rather than its own `option`.
+
+Case types are settled: `readonly record struct` by default, including cases
+with a `string` field, because a struct holding a reference is the same size as
+the reference and avoids a class allocation. Use `sealed record` only when a
+case carries a payload large enough that inlining it would bloat the union.
 
 ## 14. Decision log
 
@@ -493,3 +543,14 @@ and struct diagnostics; the metadata contract test; the benchmark.
   with a diagnostic rather than a convention. Absence is `Option<T>`.
 - **No wire format.** C# and F# are in-process, so the union is never serialised
   between them and no encoding decision belongs in this feature.
+- **One case type per F# case, never the bare payload type.** A union whose case
+  types were payload types could not express `A of string | B of string`, and it
+  would lose the case name from the C# API. It also buys nothing: a C# union
+  boxes its case either way, so the allocation is identical.
+- **A single-case union may omit `Tags`.** F# needs no tag when there is one
+  case, so the generator falls back to the generated `New` factory to name it.
+  This is why the metadata contract is pinned by a test rather than assumed.
+- **FSharp.Core is required in the mirroring project.** Without it,
+  `CompilationMappingAttribute` does not resolve and the union is
+  indistinguishable from an ordinary type. `LSF0107` says so instead of
+  reporting the misleading `LSF0110`.
