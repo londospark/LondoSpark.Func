@@ -31,6 +31,7 @@
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="true" />
     <ProjectReference Include="../../src/LondoSpark.Func.FSharp/LondoSpark.Func.FSharp.csproj" />
+    <ProjectReference Include="../LondoSpark.Func.FSharp.Fixtures/LondoSpark.Func.FSharp.Fixtures.fsproj" />
     <ProjectReference Include="../../src/LondoSpark.Func.Json/LondoSpark.Func.Json.csproj" />
     <ProjectReference Include="../../src/LondoSpark.Func.AspNetCore/LondoSpark.Func.AspNetCore.csproj" />
   </ItemGroup>
