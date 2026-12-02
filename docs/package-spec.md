@@ -240,7 +240,8 @@ Custom DU adapters are a later feature. They require explicit case and field map
 matching by case name or field position alone is not a safe general conversion rule.
 If implemented, a generator should produce typed, reflection-free adapters from
 explicit mapping declarations. Runtime reflection can be considered as a separate,
-opt-in utility, not as the default path.
+opt-in utility, not as the default path. The design is specified in
+[`union-mirroring.md`](union-mirroring.md).
 
 ## 6. Law and behavior tests
 

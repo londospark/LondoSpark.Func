@@ -22,6 +22,8 @@ The project is early in development; its API and package layout may change.
 - `tests/LondoSpark.Func.FSharp.Compatibility` — an F# consumer smoke test for
   the C# interop package.
 - `docs/package-spec.md` — design and delivery plan.
+- `docs/union-mirroring.md` — design for mirroring F# unions into C# unions at the
+  language boundary.
 
 The F# adapter is optional; consumers of the core package do not acquire
 FSharp.Core unless they reference `LondoSpark.Func.FSharp`.
