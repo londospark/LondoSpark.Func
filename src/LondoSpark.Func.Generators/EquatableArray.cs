@@ -17,6 +17,10 @@ internal readonly struct EquatableArray<T>(ImmutableArray<T> items) : IEquatable
 
     public bool IsEmpty => _items.IsDefaultOrEmpty;
 
+    public int Count => _items.IsDefault ? 0 : _items.Length;
+
+    public T this[int index] => _items[index];
+
     public bool Equals(EquatableArray<T> other) =>
         _items.AsSpan().SequenceEqual(other._items.AsSpan());
 
