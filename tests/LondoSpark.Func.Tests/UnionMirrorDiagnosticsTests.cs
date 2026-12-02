@@ -635,14 +635,107 @@ public sealed class UnionMirrorDiagnosticsTests
         await Assert.That(source).Contains("ToFSharp");
         await Assert.That(source).Contains("ToFSharp");
     }
-    private static (ImmutableArray<Diagnostic> Diagnostics, string Source) Generate(string source, bool includeFSharpCore = true)
+    [Test]
+    public async Task AnOptionPayloadConvertsThroughTheAdapter()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public sealed record Nickname(Option<string> name);
+            public sealed record Handle(Option<string> handle);
+            public readonly record struct Absent;
+
+            [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.Aliases))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Nickname value) => Value = value;
+                public Mirrored(Handle value) => Value = value;
+                public Mirrored(Absent value) => Value = value;
+                public object? Value { get; }
+            }
+            """);
+
+        await Assert.That(diagnostics).IsEmpty();
+        await Assert.That(source).Contains("FSharpOptionExtensions.ToFSharpOption(arg0)");
+        await Assert.That(source).Contains("FSharpOptionExtensions.ToFSharpValueOption(arg0)");
+        await Assert.That(source).Contains("FSharpOptionExtensions.ToOption(");
+    }
+
+    [Test]
+    public async Task AnOptionPayloadWithTheWrongMirrorTypeIsRejected()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public sealed record Nickname(string name);
+            public sealed record Handle(Option<string> handle);
+            public readonly record struct Absent;
+
+            [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.Aliases))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Nickname value) => Value = value;
+                public Mirrored(Handle value) => Value = value;
+                public Mirrored(Absent value) => Value = value;
+                public object? Value { get; }
+            }
+            """);
+
+        var diagnostic = diagnostics.Single();
+        await Assert.That(diagnostic.Id).IsEqualTo("LSF0113");
+        await Assert.That(source).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnOptionPayloadWithoutTheAdapterIsReportedOnce()
+    {
+        var (diagnostics, source) = Generate(
+            """
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public sealed record Nickname(Option<string> name);
+            public sealed record Handle(Option<string> handle);
+            public readonly record struct Absent;
+
+            [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.Aliases))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Nickname value) => Value = value;
+                public Mirrored(Handle value) => Value = value;
+                public Mirrored(Absent value) => Value = value;
+                public object? Value { get; }
+            }
+            """,
+            includeAdapter: false);
+
+        var diagnostic = diagnostics.Single();
+        await Assert.That(diagnostic.Id).IsEqualTo("LSF0108");
+        await Assert.That(source).IsEmpty();
+    }
+
+    private static (ImmutableArray<Diagnostic> Diagnostics, string Source) Generate(
+        string source,
+        bool includeFSharpCore = true,
+        bool includeAdapter = true)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Where(path => includeFSharpCore
                 || !Path.GetFileName(path).StartsWith("FSharp.Core", StringComparison.Ordinal))
+            .Where(path => includeAdapter
+                || Path.GetFileName(path) != "LondoSpark.Func.FSharp.dll")
             .Append(typeof(MirrorFSharpUnionAttribute).Assembly.Location)
             .Append(typeof(Fixtures.Preference).Assembly.Location)
+            .Concat(includeAdapter ? [typeof(LondoSpark.Func.FSharp.FSharpOptionExtensions).Assembly.Location] : [])
             .Distinct(StringComparer.Ordinal)
             .Select(static path => MetadataReference.CreateFromFile(path));
 

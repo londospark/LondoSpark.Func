@@ -84,3 +84,9 @@ type Unsupported =
 type Ambiguous =
     | Alpha of string
     | Beta of string
+
+/// <summary>Option payloads cross as the library's Option type.</summary>
+type Aliases =
+    | Nickname of name: string option
+    | Handle of handle: string voption
+    | Absent
