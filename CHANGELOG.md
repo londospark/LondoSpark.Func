@@ -53,6 +53,9 @@ Because it is pre-1.0, a minor version may contain breaking changes.
   `Failure(null)`, and `Done(null)`, matching `Some(null)`.
 - `Program` operations throw `ArgumentNullException` for a null delegate where it is
   passed, as the transformer and generated operations already did.
+- Every package and bundled analyzer, code-fix, and generator assembly takes its version
+  from `src/Directory.Build.props`, now `0.5.0-prealpha.1`, so packages built from `main` no
+  longer share the released `0.4.0-prealpha.1` version. CI also builds the benchmarks.
 - `LSF0002` asks the semantic model only about names that are case names, and both it and
   the import fix take `using static` directives inside namespaces and global ones in other
   files into account, so the fix no longer adds a duplicate import.

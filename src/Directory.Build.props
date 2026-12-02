@@ -1,0 +1,13 @@
+<Project>
+
+  <!-- MSBuild reads only the nearest Directory.Build.props, so this one imports the repository's. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+    <!-- One version for every package and the analyzer, code-fix, and generator assemblies they bundle; tests,
+         examples, and benchmarks keep the default. Bump it straight after tagging a release, so packages built from
+         main never share a released version. -->
+    <Version>0.5.0-prealpha.1</Version>
+  </PropertyGroup>
+
+</Project>

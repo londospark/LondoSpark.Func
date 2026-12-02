@@ -256,8 +256,8 @@ lambda an explicit `IResult` return type.
 `NonEmptyList<T>.ToSeparatedString` joins messages, and `Result.ToExitCode()` maps a
 CLI result to a process exit code.
 
-The local BenchmarkDotNet project is deliberately outside the solution and is
-not run by CI. It uses BenchmarkDotNet 0.16.0-preview.2 for .NET 11 support.
+The local BenchmarkDotNet project is deliberately outside the solution; CI
+builds it so it cannot rot, but does not run it. It uses BenchmarkDotNet 0.16.0-preview.2 for .NET 11 support.
 Run a short comparison of the boxed and inline Option and Result
 representations with:
 
