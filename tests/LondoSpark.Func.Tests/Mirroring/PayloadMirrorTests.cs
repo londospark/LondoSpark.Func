@@ -16,7 +16,7 @@ public readonly record struct Text(string Item);
 
 public readonly record struct Count(int Item);
 
-public readonly record struct Both(string name, int count);
+public readonly record struct Both(string Name, int Count);
 
 /// <summary>A mirror with nullary, positional, and named fields, to prove each shape converts.</summary>
 [MirrorFSharpUnion(typeof(Domain.Payload))]
@@ -48,7 +48,7 @@ public sealed class PayloadMirrorTests
     {
         await Assert.That(Domain.Payload.NewText("hello").FromFSharp() is Text { Item: "hello" }).IsTrue();
         await Assert.That(Domain.Payload.NewCount(42).FromFSharp() is Count { Item: 42 }).IsTrue();
-        await Assert.That(Domain.Payload.NewBoth("name", 7).FromFSharp() is Both { name: "name", count: 7 }).IsTrue();
+        await Assert.That(Domain.Payload.NewBoth("name", 7).FromFSharp() is Both { Name: "name", Count: 7 }).IsTrue();
     }
 
     [Test]

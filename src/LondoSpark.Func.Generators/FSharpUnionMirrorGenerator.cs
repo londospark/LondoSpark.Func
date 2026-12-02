@@ -359,8 +359,11 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                 {
                     mismatches.Add($"field {index} is '{field.Display}' in F# but '{declaredField.Display}' in the mirror");
                 }
-                else if (!IsPositional(field.Name) && field.Name != declaredField.Name)
+                else if (!IsPositional(field.Name)
+                    && !string.Equals(field.Name, declaredField.Name, StringComparison.OrdinalIgnoreCase))
                 {
+                    // Casing is free: the generated conversion is positional, so the name is a drift check, not
+                    // part of the encoding. A different name still means a renamed or reordered F# field.
                     mismatches.Add($"field {index} is named '{field.Name}' in F# but '{declaredField.Name}' in the mirror");
                 }
 

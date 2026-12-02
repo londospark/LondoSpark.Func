@@ -322,10 +322,13 @@ version so containment stays predictable.
 - Unnamed F# fields are therefore compared by order and type only. The C# case
   type must declare the same number of positional parameters in the same order
   and types; parameter names are not compared.
-- Named F# fields keep their exact name, including casing. A C# case type that
-  declares `Name` where F# declared `name` is `LSF0113` rather than a silent
-  rename, because the two names are two spellings of one field and the
-  comparison should be strict.
+- Named F# fields are compared by name and by position. The comparison ignores
+  casing, because the generated conversion is positional: the name is a drift
+  check, not part of the encoding. Declaring `Name` in C# against `name` in F#
+  is therefore fine, and reads the way C# expects.
+- A name that is genuinely different is still `LSF0113`. That is what catches a
+  renamed or reordered F# field, which the positional conversion would otherwise
+  accept silently.
 
 ### Why the case type is never the payload type
 
@@ -571,3 +574,45 @@ nullable payload.
 - **Case types are `readonly record struct` by default.** A struct holding a
   reference is the same size as the reference and allocates nothing, so a
   `string` payload does not justify a class.
+- **Field names compare case-insensitively.** The conversion is positional, so a
+  name is a drift check rather than part of the encoding. `Name` in C# and
+  `name` in F# describe one field; a different name is still `LSF0113`, which is
+  what catches a rename or a reorder.
+
+## 15. Using it in your own solution
+
+Three things are easy to get wrong.
+
+**Reference the package, not the project.** Analyzers and generators do not flow
+through `ProjectReference`, so a solution that references `LondoSpark.Func` as a
+project gets the types and none of the checks: the attribute does nothing and
+`ToFSharp` does not exist. Consume the package, where the generator ships under
+`analyzers/dotnet/cs`, or add the analyzer projects explicitly:
+
+```xml
+<ProjectReference Include="…/LondoSpark.Func.Generators.csproj"
+                  OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+<ProjectReference Include="…/LondoSpark.Func.Analyzers.csproj"
+                  OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+```
+
+**Keep the imports apart.** The mirror carries the union's name, so a file that
+imports both namespaces sees two `Preference`s. Only boundary files need both,
+and there an alias settles it:
+
+```csharp
+using Domain = Shop.Domain;   // the F#
+using Shop.Contracts;         // the mirror, and its ToFSharp/FromFSharp
+```
+
+UI and contract files import `Shop.Contracts` alone; the extension methods live
+there, so nothing else is needed.
+
+**One namespace per mirror.** Case types are matched by name, so two unions that
+both have a `Like` case cannot share a namespace.
+
+To read the generated file while debugging:
+
+```sh
+dotnet build -p:EmitCompilerGeneratedFiles=true -p:CompilerGeneratedFilesOutputPath=obj/gen
+```

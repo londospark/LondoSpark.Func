@@ -431,6 +431,35 @@ public sealed class UnionMirrorDiagnosticsTests
     }
 
     [Test]
+    public async Task ACaseFieldMayDifferOnlyByCasing()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public readonly record struct Nothing;
+            public sealed record Text(string Item);
+            public sealed record Count(int Item);
+            public sealed record Both(string Name, int Count);
+
+            [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.Payload))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Nothing value) => Value = value;
+                public Mirrored(Text value) => Value = value;
+                public Mirrored(Count value) => Value = value;
+                public Mirrored(Both value) => Value = value;
+                public object? Value { get; }
+            }
+            """);
+
+        await Assert.That(diagnostics).IsEmpty();
+        await Assert.That(source).Contains("NewBoth(arg0, arg1)");
+    }
+
+    [Test]
     public async Task AClassIsNotAUnionDeclaration()
     {
         var (diagnostics, source) = Generate("""
