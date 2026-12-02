@@ -8,11 +8,16 @@
 
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
+    <PackageReference Include="FSharp.Core" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/LondoSpark.Func/LondoSpark.Func.csproj" />
     <ProjectReference Include="../../src/LondoSpark.Func.Json/LondoSpark.Func.Json.csproj" />
+    <ProjectReference Include="../../src/LondoSpark.Func.Generators/LondoSpark.Func.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../tests/LondoSpark.Func.FSharp.Fixtures/LondoSpark.Func.FSharp.Fixtures.fsproj" />
   </ItemGroup>
 
 </Project>
