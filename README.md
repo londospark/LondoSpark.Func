@@ -289,6 +289,7 @@ needs no rule because its zero value is `None`.
 | `LSF0003` | Error | `await` of an option, result, `none`, or `failure(...)` in a method that cannot return its absent or failed case |
 | `LSF0004` | Warning | an unfiltered `catch` that would swallow the short-circuit of an awaited option or result |
 | `LSF0005` | Error | `async Option<T>` or an `[AsyncResult]` method awaiting something that can suspend |
+| `LSF0006` | Error | a call to `FSharpType.GetUnionCases`, `FSharpValue.GetUnionFields`, or `FSharpValue.MakeUnion` |
 | `LSF0100` | Error | `[Instructions<TOp>]` on a class that is not a top-level, non-generic static partial class |
 | `LSF0101` | Error | `[Instructions<TOp>]` whose `TOp` is not a union |
 | `LSF0102` | Error | an instruction case that does not implement `IInstruction<TResult>` exactly once |
