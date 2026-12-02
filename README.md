@@ -10,8 +10,9 @@ The project is early in development; its API and package layout may change.
 - `src/LondoSpark.Func` — core `Option<T>` and `Result<TSuccess, TFailure>` types,
   LINQ query operators, and conversions between `Option<T>` and `Result<T, Unit>`.
 - `src/LondoSpark.Func.Analyzers` — Roslyn analyzers, bundled into the core package.
-- `src/LondoSpark.Func.Generators` — the instruction-set source generator for
-  `Program<TOp, T>`, bundled into the core package.
+- `src/LondoSpark.Func.Generators` — the source generators for instruction sets
+  (`Program<TOp, T>`), `[AsyncResult]` types, `[MonadTransformer]` types, and F#
+  union mirrors, bundled into the core package.
 - `src/LondoSpark.Func.Json` — `System.Text.Json` converters for `Option<T>` and
   `Result<TSuccess, TFailure>`.
 - `src/LondoSpark.Func.AspNetCore` — maps options, results, and validations to HTTP
@@ -51,7 +52,7 @@ a payload may be nullable. With nullable checking enabled, F# has corresponding
 nullness types, such as `string | null`, and warns when a nullable value is used
 where a non-null value is expected.
 
-`Option<T>`, `Result<TSuccess, TFailure>`, and `Validation<TSuccess, TError>` store
+`Option<T>`, `Result<TSuccess, TFailure>`, and `Validation<TSuccess, TValidationError>` store
 their active case inline and implement the C# union pattern, so switch expressions
 over their cases are exhaustive and do not box. Reading the object-typed `Value`
 protocol property directly boxes a present case (`None` uses one shared instance);
@@ -63,8 +64,8 @@ reference-typed on hot paths.
 ### Matching cases
 
 Each union's cases are nested types: `Option<T>.Some`, `Result<TSuccess,
-TFailure>.Success` and `.Failure`, and `Validation<TSuccess, TError>.Success` and
-`.Failure`. `None` is shared by every option. C# cannot infer type arguments in a
+TFailure>.Success` and `.Failure`, `Validation<TSuccess, TValidationError>.Success` and
+`.Failure`, and `Program<TOp, T>.Done` and `.Pending`. `None` is shared by every option. C# cannot infer type arguments in a
 pattern, so import the closed union type once per file and the cases need none:
 
 ```csharp
@@ -179,9 +180,12 @@ failure. Every extension method throws the same exception for such a value.
 `Validation` and `ErrorResult` follow the same rule.
 
 These annotations are compile-time guidance, not runtime validation. The core
-does not add defensive null checks: explicitly nullable values can be carried
+does not null-check payloads: explicitly nullable values can be carried
 through `Option` and `Result`, but dereferencing or invoking a null payload
-without handling it can fail at runtime. Suppressing warnings or passing
+without handling it can fail at runtime. Delegates are checked only where they are
+stored to run later — the steps of a `Program`, a transformer, or a generated
+result type — so a null one fails where it was passed rather than deep inside an
+interpreter; elsewhere a null delegate fails when it is invoked. Suppressing warnings or passing
 unannotated values across interop boundaries does not make them non-null.
 `ToOption()` is the boundary helper that treats nullable input as absence;
 directly constructing a `Some` or a `Success`/`Failure` preserves that case and
@@ -190,9 +194,9 @@ payload.
 `Option<TSome>` and `Result<TSuccess, TFailure>` compare structurally: values are
 equal when they hold the same case with equal payloads. They implement
 `IEquatable<T>` and expose `==` and `!=`. `ToString()` renders the active case
-(`Some(42)`, `Some(null)`, `None`, `Success(42)`, `Failure(error)`), so log output is
-readable. `Validation` equality compares a failure's error list by reference, because
-`NonEmptyList<T>` does not define structural equality.
+(`Some(42)`, `Some(null)`, `None`, `Success(42)`, `Success(null)`, `Failure(error)`), so
+log output is readable. `Validation` compares the same way; a failure's
+`NonEmptyList<T>` compares item by item.
 
 `LondoSpark.Func.Json` supplies the converters when these values cross a JSON
 boundary: an option is `null` for `None` or `{"some": value}` for `Some`, and a
@@ -270,14 +274,15 @@ attaching the debugger, which can distort timing.
 [`examples/`](examples) contains small projects that use the library the way an
 application would: a domain library, a console pipeline, an ASP.NET Core minimal
 API, `System.Text.Json` converters, an F# consumer, an asynchronous checkout written
-as one query and again with `await`, and a scripted game built on `Program<TOp, T>`, and a release runbook built on a program composed with a result. They build with the
-solution, and their README records the helpers the examples had to write
+as one query and again with `await`, a scripted game built on `Program<TOp, T>`,
+and a release runbook built on a program composed with a result. They build with
+the solution, and their README records the helpers the examples had to write
 themselves.
 
 ## Analyzers
 
 The core package ships Roslyn analyzers and code fixes for C# consumers, so no
-extra reference is needed. `Result<TSuccess, TFailure>`, `Validation<TSuccess, TError>`,
+extra reference is needed. `Result<TSuccess, TFailure>`, `Validation<TSuccess, TValidationError>`,
 `ErrorResult<TSuccess, TFailure>`, `Program<TOp, T>`, `[AsyncResult]` types, and `[MonadTransformer]` types over them are structs, so `default`, `new()`, and arrays
 created without an initializer can produce a value with no case; `Option<TSome>`
 needs no rule because its zero value is `None`.
@@ -289,11 +294,11 @@ needs no rule because its zero value is `None`.
 | `LSF0003` | Error | `await` of an option, result, `none`, or `failure(...)` in a method that cannot return its absent or failed case |
 | `LSF0004` | Warning | an unfiltered `catch` that would swallow the short-circuit of an awaited option or result |
 | `LSF0005` | Error | `async Option<T>` or an `[AsyncResult]` method awaiting something that can suspend |
-| `LSF0006` | Error | a call to `FSharpType.GetUnionCases`, `FSharpValue.GetUnionFields`, or `FSharpValue.MakeUnion` |
+| `LSF0006` | Warning | a call to, or method group of, `FSharpType.GetUnionCases`, `FSharpValue.GetUnionFields`, or `FSharpValue.MakeUnion` |
 | `LSF0100` | Error | `[Instructions<TOp>]` on a class that is not a top-level, non-generic static partial class |
 | `LSF0101` | Error | `[Instructions<TOp>]` whose `TOp` is not a union |
 | `LSF0102` | Error | an instruction case that does not implement `IInstruction<TResult>` exactly once |
-| `LSF0103` | Error | `[AsyncResult<TFailure>]` on a type that is not a top-level partial struct with one type parameter |
+| `LSF0103` | Error | `[AsyncResult<TFailure>]` on a type that is not a top-level partial struct (not a record struct) with one unconstrained type parameter |
 | `LSF0104` | Error | `[MonadTransformer]` on a type that is not a top-level partial record struct wrapping `Outer<Option<T>>` or `Outer<Result<T, E>>` |
 | `LSF0105` | Error | `[MonadTransformer]` over an outer monad the generator cannot wrap a value in, without a `Pure` declared |
 | `LSF0106` | Error | `[MirrorFSharpUnion]` on a type that is not a union declaration |
@@ -302,12 +307,12 @@ needs no rule because its zero value is `None`.
 | `LSF0110` | Error | `[MirrorFSharpUnion(typeof(T))]` where `T` is not an F# union |
 | `LSF0111` | Error | a mirror that omits an F# case |
 | `LSF0112` | Error | a mirror that declares a case the F# union does not have |
-| `LSF0113` | Error | a case payload that differs, or that the mirror cannot contain |
+| `LSF0113` | Error | a case payload that differs, that the mirror cannot contain, or that has no property to read it back |
 | `LSF0114` | Error | a payload that F# may leave null, or that is oblivious |
 | `LSF0115` | Error | a recursive union whose mirror case is a value type |
 | `LSF0116` | Error | a union that represents a case as null |
 | `LSF0117` | Error | a union with custom equality or comparison |
-| `LSF0118` | Error | a generic or struct F# union |
+| `LSF0118` | Error | a generic, struct, or privately represented F# union |
 | `LSF0119` | Warning | a single-case union, which is not a choice |
 | `LSF0120` | Warning | a `unit` payload, which carries no information |
 
@@ -365,7 +370,7 @@ This is a pre-release. The following behaviours are deliberate and can break a
 consumer on upgrade:
 
 - **`LSF0001` is an error by default.** Code that zero-initialises a
-  `Result<TSuccess, TFailure>`, `Validation<TSuccess, TError>`, or
+  `Result<TSuccess, TFailure>`, `Validation<TSuccess, TValidationError>`, or
   `ErrorResult<TSuccess, TFailure>` stops compiling. Lower it with
   `dotnet_diagnostic.LSF0001.severity = warning` in `.editorconfig`.
 - **The global using is on by default.** Projects that also import another library
@@ -738,7 +743,8 @@ Components can keep loading, success, and expected failure explicit using
 
 The component owns the user-facing presentation while the service communicates
 success or an expected domain failure. These examples use the core API directly;
-ASP.NET Core and Blazor adapters are not included in this package.
+the core package has no ASP.NET Core or Blazor dependency, and
+`LondoSpark.Func.AspNetCore` supplies the endpoint shorthand shown earlier.
 
 The public API is documented with XML comments. IDEs show these descriptions
 for library symbols, and the generated XML documentation ships in the NuGet
@@ -774,10 +780,12 @@ The project is licensed under the MIT License. See [LICENSE](LICENSE).
 ```sh
 dotnet pack src/LondoSpark.Func/LondoSpark.Func.csproj --configuration Release
 dotnet pack src/LondoSpark.Func.FSharp/LondoSpark.Func.FSharp.csproj --configuration Release
+dotnet pack src/LondoSpark.Func.Json/LondoSpark.Func.Json.csproj --configuration Release
+dotnet pack src/LondoSpark.Func.AspNetCore/LondoSpark.Func.AspNetCore.csproj --configuration Release
 ```
 
 These create packages under each project's `bin/Release` directory. The GitHub
-Actions workflow builds and tests the solution, then uploads both packages as a
+Actions workflow builds and tests the solution, then uploads all four packages as a
 workflow artifact; it does not publish to NuGet.org.
 
 ## Contributing

@@ -177,7 +177,9 @@ public readonly struct FailedAwaiter<TFailure> : ICriticalNotifyCompletion
 /// The method's <c>return value;</c> produces the present case. It can await options and <see cref="None"/>, which
 /// complete synchronously; awaiting anything that would suspend throws <see cref="NotSupportedException"/>, because an
 /// option is returned before a suspended method could finish. Use <c>async ValueTask&lt;Option&lt;T&gt;&gt;</c> with
-/// <see cref="ShortCircuitMethodBuilder{TUnion}"/> for that.
+/// <see cref="ShortCircuitMethodBuilder{TUnion}"/> for that. The exception leaves the method at that await, after the
+/// state machine has recorded its suspension, so enclosing <see langword="finally"/> blocks and <see langword="using"/>
+/// declarations do not run; LSF0005 reports such an await at compile time.
 /// </remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 [SuppressMessage("Design", "CA1000:Do not declare static members on generic types", Justification = "The async method builder pattern requires a static Create.")]
@@ -259,7 +261,8 @@ public struct OptionMethodBuilder<TSome>
 /// <remarks>
 /// A result has two type parameters, and C# accepts only task-like types with one, so <c>async Result&lt;T, E&gt;</c>
 /// cannot be written. A struct marked <see cref="AsyncResultAttribute{TFailure}"/> fixes the failure type and gets a
-/// builder that wraps this one. Awaiting anything that would suspend throws <see cref="NotSupportedException"/>.
+/// builder that wraps this one. Awaiting anything that would suspend throws <see cref="NotSupportedException"/> from that
+/// await, without running enclosing <see langword="finally"/> blocks, as <see cref="OptionMethodBuilder{TSome}"/> describes.
 /// </remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 [SuppressMessage("Design", "CA1000:Do not declare static members on generic types", Justification = "The async method builder pattern requires a static Create.")]

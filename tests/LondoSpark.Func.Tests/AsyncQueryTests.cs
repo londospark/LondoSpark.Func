@@ -19,9 +19,9 @@ public sealed class AsyncQueryTests
         var steps = new Counter();
 
         var described = await (from id in FindAsync(steps, 3)
-                                from name in NameAsync(steps, id)
-                                from length in some(name.Length)
-                                select $"{name}:{length}");
+                               from name in NameAsync(steps, id)
+                               from length in some(name.Length)
+                               select $"{name}:{length}");
 
         await Assert.That(described).IsEqualTo(Option.Return("user-3:6"));
         await Assert.That(steps.Count).IsEqualTo(2);

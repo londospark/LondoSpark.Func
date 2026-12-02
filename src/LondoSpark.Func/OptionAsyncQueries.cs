@@ -22,6 +22,10 @@ namespace LondoSpark.Func;
 /// </remarks>
 public static class OptionAsyncQueries
 {
+    // The ValueTask operators are classic extension methods, not an extension block: CA2012 accepts a ValueTask passed
+    // as an argument, but reports one used as an extension block's receiver, which would flag every query a caller
+    // writes. Task and plain receivers have no such rule, so they use extension blocks.
+
     /// <summary>Transforms the eventual present value, leaving absence unchanged.</summary>
     /// <typeparam name="TSome">The type of the first present value.</typeparam>
     /// <typeparam name="TOut">The type of the transformed value.</typeparam>
@@ -80,7 +84,6 @@ public static class OptionAsyncQueries
         await source.ConfigureAwait(false) is Option<TSome>.Some(var first)
             ? Project(first, next(first), project)
             : new None();
-
 
     extension<TSome>(Task<Option<TSome>> source)
     {

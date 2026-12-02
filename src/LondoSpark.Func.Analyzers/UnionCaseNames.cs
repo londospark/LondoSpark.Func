@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 
 using Microsoft.CodeAnalysis;
@@ -16,7 +17,12 @@ public static class UnionCaseNames
         "LondoSpark.Func.Option`1",
         "LondoSpark.Func.Result`2",
         "LondoSpark.Func.Validation`2",
+        "LondoSpark.Func.Program`2",
     ];
+
+    // The same unions by metadata name alone, so IsUnion compares without building a string per call.
+    private static readonly ImmutableHashSet<string> UnionNames =
+        ["Option`1", "Result`2", "Validation`2", "Program`2"];
 
     /// <summary>Renders a closed union type for a <c>using static</c> directive: namespace-qualified, without <c>global::</c> or nullable annotations.</summary>
     public static readonly SymbolDisplayFormat ImportFormat = new(
@@ -24,13 +30,25 @@ public static class UnionCaseNames
         genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
         miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes);
 
-    /// <summary>Determines whether <paramref name="type"/> is a constructed Option, Result, or Validation.</summary>
+    /// <summary>Determines whether <paramref name="type"/> is a constructed Option, Result, Validation, or Program.</summary>
     /// <param name="type">The type to test.</param>
     /// <returns><see langword="true"/> for one of the library's unions.</returns>
     public static bool IsUnion(ITypeSymbol? type) =>
-        type is INamedTypeSymbol { IsGenericType: true } named
-        && named.ContainingNamespace?.ToDisplayString() == "LondoSpark.Func"
-        && UnionMetadataNames.Contains(named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.OriginalDefinition.MetadataName);
+        type is INamedTypeSymbol
+        {
+            IsGenericType: true,
+            ContainingType: null,
+            ContainingNamespace: { Name: "Func", ContainingNamespace: { Name: "LondoSpark", ContainingNamespace.IsGlobalNamespace: true } }
+        } named
+        && UnionNames.Contains(named.MetadataName);
+
+    /// <summary>Collects the names of every case nested in the library's unions, for a cheap syntactic check before binding.</summary>
+    /// <param name="compilation">The compilation that references the library.</param>
+    /// <returns>The case names, such as <c>Success</c> and <c>Some</c>; empty when the library is not referenced.</returns>
+    public static ImmutableHashSet<string> AllCaseNames(Compilation compilation) =>
+        [.. UnionMetadataNames
+            .Select(compilation.GetTypeByMetadataName)
+            .SelectMany(static union => union is null ? [] : union.GetTypeMembers().Select(static member => member.Name))];
 
     /// <summary>Determines whether <paramref name="type"/> names a case nested in one of the library's unions.</summary>
     /// <param name="type">The type to test.</param>
@@ -46,6 +64,42 @@ public static class UnionCaseNames
     /// <returns>The constructed union, or <see langword="null"/> when the symbol is not a case.</returns>
     public static INamedTypeSymbol? ImportingUnion(ISymbol? symbol) =>
         symbol is INamedTypeSymbol caseType && IsCase(caseType) ? caseType.ContainingType : null;
+
+    /// <summary>Finds the static imports a file can see: its own, at any depth, and every global one in the compilation.</summary>
+    /// <param name="model">The semantic model of the file.</param>
+    /// <param name="cancellationToken">Cancels the lookup.</param>
+    /// <returns>Each type a <c>using static</c> directive imports.</returns>
+    public static IEnumerable<INamedTypeSymbol> StaticImports(SemanticModel model, System.Threading.CancellationToken cancellationToken)
+    {
+        var tree = model.SyntaxTree;
+        foreach (var directive in tree.GetRoot(cancellationToken).DescendantNodes().OfType<UsingDirectiveSyntax>())
+        {
+            if (StaticImport(model, directive, cancellationToken) is { } imported)
+                yield return imported;
+        }
+
+        foreach (var other in model.Compilation.SyntaxTrees)
+        {
+            if (other == tree || other.GetRoot(cancellationToken) is not CompilationUnitSyntax unit)
+                continue;
+
+            SemanticModel? otherModel = null;
+            foreach (var directive in unit.Usings)
+            {
+                if (directive.GlobalKeyword.IsKind(SyntaxKind.None))
+                    continue;
+
+                otherModel ??= model.Compilation.GetSemanticModel(other);
+                if (StaticImport(otherModel, directive, cancellationToken) is { } imported)
+                    yield return imported;
+            }
+        }
+    }
+
+    private static INamedTypeSymbol? StaticImport(SemanticModel model, UsingDirectiveSyntax directive, System.Threading.CancellationToken cancellationToken) =>
+        directive.StaticKeyword.IsKind(SyntaxKind.None) || directive.Alias is not null || directive.NamespaceOrType is null
+            ? null
+            : model.GetSymbolInfo(directive.NamespaceOrType, cancellationToken).Symbol as INamedTypeSymbol;
 
     /// <summary>Determines whether <paramref name="union"/> declares a nested case named <paramref name="name"/>.</summary>
     /// <param name="union">The constructed union.</param>

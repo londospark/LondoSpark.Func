@@ -362,12 +362,10 @@ public sealed class ImportUnionCasesCodeFixProvider : CodeFixProvider
 
         var caseNames = qualifiedCases.ToDictionary(static item => item.Node, static item => item.Case);
 
-        var alreadyImported = root.Usings.Any(directive =>
-            !directive.StaticKeyword.IsKind(SyntaxKind.None)
-            && directive.Alias is null
-            && directive.NamespaceOrType is not null
-            && SymbolEqualityComparer.Default.Equals(
-                model.GetSymbolInfo(directive.NamespaceOrType, cancellationToken).Symbol, union));
+        // An import inside a namespace block, or a global one in another file, already brings the cases into scope;
+        // adding another would only produce a duplicate-using warning.
+        var alreadyImported = UnionCaseNames.StaticImports(model, cancellationToken)
+            .Any(imported => SymbolEqualityComparer.Default.Equals(imported, union));
 
         var updated = root.ReplaceNodes(
             caseNames.Keys,

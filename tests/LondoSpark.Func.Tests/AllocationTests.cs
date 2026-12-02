@@ -463,7 +463,7 @@ public sealed class AllocationTests
         await Assert.That(stopped).IsEqualTo(0L);
     }
 
-        // ----- Deliberate allocations, held to a bound -----
+    // ----- Deliberate allocations, held to a bound -----
 
     [Test]
     public async Task BoxingTheValueProtocolAllocatesOneSmallBox()

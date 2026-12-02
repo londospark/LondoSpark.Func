@@ -52,11 +52,16 @@ public sealed class MonadTransformerGenerator : IIncrementalGenerator
             static (node, _) => node is RecordDeclarationSyntax or StructDeclarationSyntax,
             static (attributeContext, cancellationToken) => Describe(attributeContext, cancellationToken));
 
+        GeneratorDiagnostics.Register(
+            context,
+            monads,
+            static (monad, trees) => [Diagnostic.Create(monad.Problem!.Descriptor, monad.Problem.Location.ToLocation(trees), monad.Problem.Arguments.ToArray<object>())],
+            static monad => monad.Problem is not null);
+
         context.RegisterSourceOutput(monads, static (output, monad) =>
         {
-            if (monad.Problem is { } problem)
+            if (monad.Problem is not null)
             {
-                output.ReportDiagnostic(Diagnostic.Create(problem.Descriptor, problem.Location.ToLocation(), problem.Arguments.ToArray<object>()));
                 return;
             }
 
@@ -117,14 +122,20 @@ public sealed class MonadTransformerGenerator : IIncrementalGenerator
                 new EquatableArray<string>([symbol.Name, wrapped.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), Outer("TPure").Replace("global::", string.Empty)])));
         }
 
+        // The outer monad's query operators must be in scope as they are at the declaration, so the generated code
+        // repeats the declaration's using directives at the same depth: a using inside a namespace block resolves
+        // relative to that namespace. Global usings already apply everywhere.
         var usings = declaration.SyntaxTree.GetCompilationUnitRoot(cancellationToken).Usings
-            .Concat(declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().SelectMany(static ns => ns.Usings))
+            .Where(static directive => directive.GlobalKeyword.IsKind(SyntaxKind.None))
             .Select(static directive => directive.ToString())
-            .Distinct()
+            .ToArray();
+        var scopes = declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse()
+            .Select(static ns => new NamespaceScope(
+                ns.Name.ToString(),
+                new EquatableArray<string>([.. ns.Usings.Select(static directive => directive.ToString())])))
             .ToArray();
 
         return new MonadTransformer(
-            symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString(),
             symbol.Name,
             typeParameter.Name,
             parameter.Name,
@@ -136,6 +147,7 @@ public sealed class MonadTransformerGenerator : IIncrementalGenerator
             pure is not null,
             ProgramOps(wrapped, slot, outerArguments),
             new EquatableArray<string>([.. usings]),
+            new EquatableArray<NamespaceScope>([.. scopes]),
             null);
     }
 
@@ -182,7 +194,26 @@ public sealed class MonadTransformerGenerator : IIncrementalGenerator
             ? arguments[0]
             : null;
 
+    // The generated methods have type parameters of their own. When the struct's parameter shares one of their names,
+    // render with a placeholder for it, rename the methods' parameters, then put the struct's name back.
+    private static readonly string[] MethodTypeParameters = ["TOut", "TNext", "TIn", "TPure"];
+
     private static string Render(MonadTransformer monad)
+    {
+        if (!MethodTypeParameters.Contains(monad.TypeParameter))
+            return RenderUnchecked(monad);
+
+        const string Placeholder = "TSelf__";
+        var rendered = RenderUnchecked(monad with { TypeParameter = Placeholder });
+        foreach (var name in MethodTypeParameters)
+        {
+            rendered = System.Text.RegularExpressions.Regex.Replace(rendered, $@"\b{name}\b", name + "_");
+        }
+
+        return rendered.Replace(Placeholder, monad.TypeParameter);
+    }
+
+    private static string RenderUnchecked(MonadTransformer monad)
     {
         var n = monad.Name;
         var t = monad.TypeParameter;
@@ -240,9 +271,15 @@ public sealed class MonadTransformerGenerator : IIncrementalGenerator
         if (!monad.Usings.IsEmpty)
             builder.AppendLine();
 
-        if (monad.Namespace is { } ns)
+        foreach (var scope in monad.Scopes)
         {
-            builder.Append("namespace ").Append(ns).AppendLine(";");
+            builder.Append("namespace ").AppendLine(scope.Name);
+            builder.AppendLine("{");
+            foreach (var directive in scope.Usings)
+            {
+                builder.AppendLine(directive);
+            }
+
             builder.AppendLine();
         }
 
@@ -391,15 +428,21 @@ public sealed class MonadTransformerGenerator : IIncrementalGenerator
             }
             """);
 
+        foreach (var _ in monad.Scopes)
+        {
+            builder.AppendLine("}");
+        }
+
         return builder.ToString();
     }
 
     private sealed record InnerShape(ITypeSymbol? Failure);
 
+    private sealed record NamespaceScope(string Name, EquatableArray<string> Usings);
+
     private sealed record Problem(DiagnosticDescriptor Descriptor, LocationInfo Location, EquatableArray<string> Arguments);
 
     private sealed record MonadTransformer(
-        string? Namespace,
         string Name,
         string TypeParameter,
         string Property,
@@ -411,9 +454,10 @@ public sealed class MonadTransformerGenerator : IIncrementalGenerator
         bool HasBind,
         string? ProgramOps,
         EquatableArray<string> Usings,
+        EquatableArray<NamespaceScope> Scopes,
         Problem? Problem)
     {
         public static MonadTransformer Failed(Problem problem) =>
-            new(null, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, null, null, false, null, new EquatableArray<string>([]), problem);
+            new(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, null, null, false, null, new EquatableArray<string>([]), new EquatableArray<NamespaceScope>([]), problem);
     }
 }

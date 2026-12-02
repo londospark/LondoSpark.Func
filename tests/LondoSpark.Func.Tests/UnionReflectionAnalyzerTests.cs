@@ -37,6 +37,24 @@ public sealed class UnionReflectionAnalyzerTests
     }
 
     [Test]
+    public async Task AMethodGroupIsReported()
+    {
+        var diagnostics = await AnalyzeAsync("""
+            using System;
+            using Microsoft.FSharp.Core;
+            using Microsoft.FSharp.Reflection;
+
+            public static class Sample
+            {
+                public static Func<object, Type, FSharpOption<System.Reflection.BindingFlags>, Tuple<UnionCaseInfo, object[]>> Reader() =>
+                    FSharpValue.GetUnionFields;
+            }
+            """);
+
+        await AssertSingle(diagnostics, "FSharpValue.GetUnionFields");
+    }
+
+    [Test]
     public async Task GetUnionFieldsIsReported()
     {
         var diagnostics = await AnalyzeAsync("""
@@ -96,7 +114,7 @@ public sealed class UnionReflectionAnalyzerTests
 
         await Assert.That(matching.Length).IsEqualTo(1);
         await Assert.That(matching[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture)).Contains(expectedMethod);
-        await Assert.That(matching[0].Severity).IsEqualTo(DiagnosticSeverity.Error);
+        await Assert.That(matching[0].Severity).IsEqualTo(DiagnosticSeverity.Warning);
     }
 
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(string source)

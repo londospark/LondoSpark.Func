@@ -1,4 +1,4 @@
-﻿open LondoSpark.Func.FSharp
+open LondoSpark.Func.FSharp
 
 let assertEqual name expected actual =
     if expected <> actual then

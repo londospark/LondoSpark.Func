@@ -16,6 +16,8 @@ csharp_style_expression_bodied_properties = true:warning
 csharp_style_expression_bodied_indexers = true:warning
 csharp_style_expression_bodied_accessors = true:warning
 csharp_style_expression_bodied_lambdas = true:warning
+# IDE0055: formatting (brace placement, spacing, indentation); the build enforces it.
+dotnet_diagnostic.IDE0055.severity = warning
 # IDE0004: keep redundant casts out; the build enforces it.
 dotnet_diagnostic.IDE0004.severity = warning
 # CA1062: nullable reference annotations describe the contract, and the library

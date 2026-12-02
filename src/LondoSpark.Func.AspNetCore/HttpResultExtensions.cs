@@ -19,12 +19,6 @@ namespace LondoSpark.Func.AspNetCore;
 /// </remarks>
 public static class HttpResultExtensions
 {
-    private const string NoResultCase =
-        "A default result contains no case. Construct results with Result.Return or Result.Failure.";
-
-    private const string NoValidationCase =
-        "A default validation contains no case. Construct validations with Validation.Return or Validation.Failure.";
-
     /// <summary>Maps an option to <c>200 OK</c> or <c>404 Not Found</c>.</summary>
     /// <typeparam name="TSome">The present value type.</typeparam>
     /// <param name="option">The option to map.</param>
@@ -82,7 +76,7 @@ public static class HttpResultExtensions
         {
             Result<TSuccess, TFailure>.Success(var success) => onSuccess(success),
             Result<TSuccess, TFailure>.Failure(var failure) => onFailure(failure),
-            null => throw new InvalidOperationException(NoResultCase)
+            null => throw NoCase.Result()
         };
 
     /// <summary>Maps a validation to <c>200 OK</c> or a <c>400</c> problem keyed by field.</summary>
@@ -117,7 +111,7 @@ public static class HttpResultExtensions
             Validation<TSuccess, TValidationError>.Failure(var errors) =>
                 TypedResults.ValidationProblem(
                     ValidationProblemExtensions.GroupByField(errors, projectError)),
-            null => throw new InvalidOperationException(NoValidationCase)
+            null => throw NoCase.Validation()
         };
 
     /// <summary>Maps a validation of <see cref="ValidationError"/> values to <c>200 OK</c> or a field-keyed <c>400</c>.</summary>

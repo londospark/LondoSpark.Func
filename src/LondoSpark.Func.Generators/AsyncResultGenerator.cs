@@ -24,11 +24,11 @@ public sealed class AsyncResultGenerator : IIncrementalGenerator
     internal static readonly DiagnosticDescriptor StructShape = new(
         "LSF0103",
         "Async result type has the wrong shape",
-        "'{0}' must be a top-level partial struct with exactly one type parameter to be an async result type",
+        "'{0}' must be a top-level partial struct, not a record struct, with exactly one unconstrained type parameter to be an async result type",
         "Usage",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "C# accepts only task-like types with one type parameter, the success type; the attribute supplies the failure type.");
+        description: "C# accepts only task-like types with one type parameter, the success type; the attribute supplies the failure type. The generated operations produce the type for any success type, so the parameter cannot be constrained.");
 
     private static readonly SymbolDisplayFormat TypeFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(
@@ -39,14 +39,19 @@ public sealed class AsyncResultGenerator : IIncrementalGenerator
     {
         var types = context.SyntaxProvider.ForAttributeWithMetadataName(
             AttributeMetadataName,
-            static (node, _) => node is StructDeclarationSyntax,
+            static (node, _) => node is StructDeclarationSyntax or RecordDeclarationSyntax,
             static (attributeContext, _) => Describe(attributeContext));
+
+        GeneratorDiagnostics.Register(
+            context,
+            types,
+            static (type, trees) => [Diagnostic.Create(StructShape, type.Problem!.ToLocation(trees), type.Name)],
+            static type => type.Problem is not null);
 
         context.RegisterSourceOutput(types, static (output, type) =>
         {
-            if (type.Problem is { } problem)
+            if (type.Problem is not null)
             {
-                output.ReportDiagnostic(Diagnostic.Create(StructShape, problem.ToLocation(), type.Name));
                 return;
             }
 
@@ -57,11 +62,13 @@ public sealed class AsyncResultGenerator : IIncrementalGenerator
     private static AsyncResultType Describe(GeneratorAttributeSyntaxContext context)
     {
         var symbol = (INamedTypeSymbol)context.TargetSymbol;
-        var declaration = (StructDeclarationSyntax)context.TargetNode;
+        var declaration = (TypeDeclarationSyntax)context.TargetNode;
         var failure = context.Attributes.First().AttributeClass!.TypeArguments[0];
 
-        var shapeIsValid = symbol.ContainingType is null
+        var shapeIsValid = declaration is StructDeclarationSyntax
+            && symbol.ContainingType is null
             && symbol.TypeParameters.Length == 1
+            && IsUnconstrained(symbol.TypeParameters[0])
             && declaration.Modifiers.Any(SyntaxKind.PartialKeyword);
 
         return new AsyncResultType(
@@ -74,10 +81,35 @@ public sealed class AsyncResultGenerator : IIncrementalGenerator
             shapeIsValid ? null : LocationInfo.From(declaration.Identifier.GetLocation()));
     }
 
+    private static bool IsUnconstrained(ITypeParameterSymbol parameter) =>
+        parameter is
+        {
+            HasReferenceTypeConstraint: false,
+            HasValueTypeConstraint: false,
+            HasUnmanagedTypeConstraint: false,
+            HasNotNullConstraint: false,
+            HasConstructorConstraint: false,
+            ConstraintTypes.IsEmpty: true
+        };
+
     private static string Render(AsyncResultType type)
     {
         var name = type.Name;
         var t = type.TypeParameter;
+
+        // The generated methods have type parameters of their own; rename any that the struct's parameter would hide.
+        string Fresh(string candidate)
+        {
+            while (candidate == t)
+                candidate += "_";
+            return candidate;
+        }
+
+        var tOut = Fresh("TOut");
+        var tNext = Fresh("TNext");
+        var tIn = Fresh("TIn");
+        var tStateMachine = Fresh("TStateMachine");
+        var tAwaiter = Fresh("TAwaiter");
         var self = $"{name}<{t}>";
         var result = $"global::LondoSpark.Func.Result<{t}, {type.Failure}>";
         var header = type.Namespace is { } ns ? $"namespace {ns};\n\n" : string.Empty;
@@ -131,72 +163,72 @@ public sealed class AsyncResultGenerator : IIncrementalGenerator
                 /// <summary>Transforms a success, carrying a failure unchanged.</summary>
                 /// <param name="selector">The transformation applied only to a success.</param>
                 /// <returns>The transformed success, or the failure.</returns>
-                public {{name}}<TOut> Select<TOut>(global::System.Func<{{t}}, TOut> selector)
+                public {{name}}<{{tOut}}> Select<{{tOut}}>(global::System.Func<{{t}}, {{tOut}}> selector)
                 {
                     global::System.ArgumentNullException.ThrowIfNull(selector);
                     return _result.TryGetValue(out {{result}}.Success first)
-                        ? global::LondoSpark.Func.Result.Return<TOut, {{type.Failure}}>(selector(first.Value))
-                        : Propagate<{{t}}, TOut>(_result);
+                        ? global::LondoSpark.Func.Result.Return<{{tOut}}, {{type.Failure}}>(selector(first.Value))
+                        : Propagate<{{t}}, {{tOut}}>(_result);
                 }
 
                 /// <summary>Continues with another step of the same type, stopping at the first failure.</summary>
                 /// <param name="binder">The next step, invoked only for a success.</param>
                 /// <returns>The next step's value, or the failure.</returns>
-                public {{name}}<TOut> Bind<TOut>(global::System.Func<{{t}}, {{name}}<TOut>> binder)
+                public {{name}}<{{tOut}}> Bind<{{tOut}}>(global::System.Func<{{t}}, {{name}}<{{tOut}}>> binder)
                 {
                     global::System.ArgumentNullException.ThrowIfNull(binder);
-                    return _result.TryGetValue(out {{result}}.Success first) ? binder(first.Value) : Propagate<{{t}}, TOut>(_result);
+                    return _result.TryGetValue(out {{result}}.Success first) ? binder(first.Value) : Propagate<{{t}}, {{tOut}}>(_result);
                 }
 
                 /// <summary>Composes two steps of this type in query syntax.</summary>
                 /// <param name="next">Produces the second step from the first success.</param>
                 /// <param name="project">Combines both successes.</param>
                 /// <returns>The projected success, or the first failure.</returns>
-                public {{name}}<TOut> SelectMany<TNext, TOut>(global::System.Func<{{t}}, {{name}}<TNext>> next, global::System.Func<{{t}}, TNext, TOut> project)
+                public {{name}}<{{tOut}}> SelectMany<{{tNext}}, {{tOut}}>(global::System.Func<{{t}}, {{name}}<{{tNext}}>> next, global::System.Func<{{t}}, {{tNext}}, {{tOut}}> project)
                 {
                     global::System.ArgumentNullException.ThrowIfNull(next);
                     return _result.TryGetValue(out {{result}}.Success first)
                         ? Project(first.Value, next(first.Value)._result, project)
-                        : Propagate<{{t}}, TOut>(_result);
+                        : Propagate<{{t}}, {{tOut}}>(_result);
                 }
 
                 /// <summary>Composes this type with a plain result in query syntax.</summary>
                 /// <param name="next">Produces the second result from the first success.</param>
                 /// <param name="project">Combines both successes.</param>
                 /// <returns>The projected success, or the first failure.</returns>
-                public {{name}}<TOut> SelectMany<TNext, TOut>(global::System.Func<{{t}}, global::LondoSpark.Func.Result<TNext, {{type.Failure}}>> next, global::System.Func<{{t}}, TNext, TOut> project)
+                public {{name}}<{{tOut}}> SelectMany<{{tNext}}, {{tOut}}>(global::System.Func<{{t}}, global::LondoSpark.Func.Result<{{tNext}}, {{type.Failure}}>> next, global::System.Func<{{t}}, {{tNext}}, {{tOut}}> project)
                 {
                     global::System.ArgumentNullException.ThrowIfNull(next);
                     return _result.TryGetValue(out {{result}}.Success first)
                         ? Project(first.Value, next(first.Value), project)
-                        : Propagate<{{t}}, TOut>(_result);
+                        : Propagate<{{t}}, {{tOut}}>(_result);
                 }
 
                 /// <summary>Continues with a task-returning step, so an asynchronous query can start from this type.</summary>
                 /// <param name="next">Produces the second result from the first success.</param>
                 /// <param name="project">Combines both successes.</param>
                 /// <returns>The projected success, or the first failure.</returns>
-                public global::System.Threading.Tasks.ValueTask<global::LondoSpark.Func.Result<TOut, {{type.Failure}}>> SelectMany<TNext, TOut>(global::System.Func<{{t}}, global::System.Threading.Tasks.Task<global::LondoSpark.Func.Result<TNext, {{type.Failure}}>>> next, global::System.Func<{{t}}, TNext, TOut> project) =>
+                public global::System.Threading.Tasks.ValueTask<global::LondoSpark.Func.Result<{{tOut}}, {{type.Failure}}>> SelectMany<{{tNext}}, {{tOut}}>(global::System.Func<{{t}}, global::System.Threading.Tasks.Task<global::LondoSpark.Func.Result<{{tNext}}, {{type.Failure}}>>> next, global::System.Func<{{t}}, {{tNext}}, {{tOut}}> project) =>
                     global::LondoSpark.Func.ResultAsyncQueries.SelectMany(_result, next, project);
 
                 /// <summary>Continues with a <see cref="global::System.Threading.Tasks.ValueTask{TResult}"/>-returning step, so an asynchronous query can start from this type.</summary>
                 /// <param name="next">Produces the second result from the first success.</param>
                 /// <param name="project">Combines both successes.</param>
                 /// <returns>The projected success, or the first failure.</returns>
-                public global::System.Threading.Tasks.ValueTask<global::LondoSpark.Func.Result<TOut, {{type.Failure}}>> SelectMany<TNext, TOut>(global::System.Func<{{t}}, global::System.Threading.Tasks.ValueTask<global::LondoSpark.Func.Result<TNext, {{type.Failure}}>>> next, global::System.Func<{{t}}, TNext, TOut> project) =>
+                public global::System.Threading.Tasks.ValueTask<global::LondoSpark.Func.Result<{{tOut}}, {{type.Failure}}>> SelectMany<{{tNext}}, {{tOut}}>(global::System.Func<{{t}}, global::System.Threading.Tasks.ValueTask<global::LondoSpark.Func.Result<{{tNext}}, {{type.Failure}}>>> next, global::System.Func<{{t}}, {{tNext}}, {{tOut}}> project) =>
                     global::LondoSpark.Func.ResultAsyncQueries.SelectMany(_result, next, project);
 
-                private static {{name}}<TOut> Project<TNext, TOut>({{t}} first, global::LondoSpark.Func.Result<TNext, {{type.Failure}}> second, global::System.Func<{{t}}, TNext, TOut> project)
+                private static {{name}}<{{tOut}}> Project<{{tNext}}, {{tOut}}>({{t}} first, global::LondoSpark.Func.Result<{{tNext}}, {{type.Failure}}> second, global::System.Func<{{t}}, {{tNext}}, {{tOut}}> project)
                 {
                     global::System.ArgumentNullException.ThrowIfNull(project);
-                    return second.TryGetValue(out global::LondoSpark.Func.Result<TNext, {{type.Failure}}>.Success next)
-                        ? global::LondoSpark.Func.Result.Return<TOut, {{type.Failure}}>(project(first, next.Value))
-                        : Propagate<TNext, TOut>(second);
+                    return second.TryGetValue(out global::LondoSpark.Func.Result<{{tNext}}, {{type.Failure}}>.Success next)
+                        ? global::LondoSpark.Func.Result.Return<{{tOut}}, {{type.Failure}}>(project(first, next.Value))
+                        : Propagate<{{tNext}}, {{tOut}}>(second);
                 }
 
-                private static global::LondoSpark.Func.Result<TOut, {{type.Failure}}> Propagate<TIn, TOut>(global::LondoSpark.Func.Result<TIn, {{type.Failure}}> result) =>
-                    result.TryGetValue(out global::LondoSpark.Func.Result<TIn, {{type.Failure}}>.Failure failure)
-                        ? global::LondoSpark.Func.Result.Failure<TOut, {{type.Failure}}>(failure.Value)
+                private static global::LondoSpark.Func.Result<{{tOut}}, {{type.Failure}}> Propagate<{{tIn}}, {{tOut}}>(global::LondoSpark.Func.Result<{{tIn}}, {{type.Failure}}> result) =>
+                    result.TryGetValue(out global::LondoSpark.Func.Result<{{tIn}}, {{type.Failure}}>.Failure failure)
+                        ? global::LondoSpark.Func.Result.Failure<{{tOut}}, {{type.Failure}}>(failure.Value)
                         : throw new global::System.InvalidOperationException("A default {{name}} contains no case. Construct it from a result, success(...), or failure(...).");
 
                 /// <summary>Lets <c>await</c> unwrap the success inside a short-circuiting async method.</summary>
@@ -265,8 +297,8 @@ public sealed class AsyncResultGenerator : IIncrementalGenerator
                 public readonly {{self}} Task => _inner.Task;
 
                 /// <summary>Runs the method to completion.</summary>
-                public readonly void Start<TStateMachine>(ref TStateMachine stateMachine)
-                    where TStateMachine : global::System.Runtime.CompilerServices.IAsyncStateMachine =>
+                public readonly void Start<{{tStateMachine}}>(ref {{tStateMachine}} stateMachine)
+                    where {{tStateMachine}} : global::System.Runtime.CompilerServices.IAsyncStateMachine =>
                     _inner.Start(ref stateMachine);
 
                 /// <summary>Not used: the method never suspends.</summary>
@@ -280,15 +312,15 @@ public sealed class AsyncResultGenerator : IIncrementalGenerator
                 public void SetException(global::System.Exception exception) => _inner.SetException(exception);
 
                 /// <summary>Rejects an await that would suspend the method.</summary>
-                public readonly void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
-                    where TAwaiter : global::System.Runtime.CompilerServices.INotifyCompletion
-                    where TStateMachine : global::System.Runtime.CompilerServices.IAsyncStateMachine =>
+                public readonly void AwaitOnCompleted<{{tAwaiter}}, {{tStateMachine}}>(ref {{tAwaiter}} awaiter, ref {{tStateMachine}} stateMachine)
+                    where {{tAwaiter}} : global::System.Runtime.CompilerServices.INotifyCompletion
+                    where {{tStateMachine}} : global::System.Runtime.CompilerServices.IAsyncStateMachine =>
                     _inner.AwaitOnCompleted(ref awaiter, ref stateMachine);
 
                 /// <summary>Rejects an await that would suspend the method.</summary>
-                public readonly void AwaitUnsafeOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
-                    where TAwaiter : global::System.Runtime.CompilerServices.ICriticalNotifyCompletion
-                    where TStateMachine : global::System.Runtime.CompilerServices.IAsyncStateMachine =>
+                public readonly void AwaitUnsafeOnCompleted<{{tAwaiter}}, {{tStateMachine}}>(ref {{tAwaiter}} awaiter, ref {{tStateMachine}} stateMachine)
+                    where {{tAwaiter}} : global::System.Runtime.CompilerServices.ICriticalNotifyCompletion
+                    where {{tStateMachine}} : global::System.Runtime.CompilerServices.IAsyncStateMachine =>
                     _inner.AwaitUnsafeOnCompleted(ref awaiter, ref stateMachine);
             }
 

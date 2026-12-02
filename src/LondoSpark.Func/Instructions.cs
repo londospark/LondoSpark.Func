@@ -31,12 +31,11 @@ public interface IInstruction<TResult>;
 /// <item><description><c>Console.IAsyncHandler</c>, one <c>HandleAsync</c> overload per instruction, and <c>program.RunAsync(handler)</c>.</description></item>
 /// </list>
 /// <para>
-/// Handlers are typed per instruction, so the compiler checks every instruction is answered with the right type, and
-/// answers do not box. The class must be static, partial, non-generic, and not nested, because it holds extension methods.
+/// Handlers are typed per instruction, so the compiler checks every instruction is answered with the right type
+/// without a cast; a value-typed answer is still boxed once as it passes to the rest of the program. The class must
+/// be static, partial, non-generic, and not nested, because it holds extension methods.
 /// The generator is bundled into the <c>LondoSpark.Func</c> package beside its analyzers.
 /// </para>
 /// </remarks>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
-#pragma warning disable CS9113, IDE0060 // The type argument is read by the generator.
 public sealed class InstructionsAttribute<TOp> : Attribute;
-#pragma warning restore CS9113, IDE0060

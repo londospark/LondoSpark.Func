@@ -26,7 +26,7 @@ namespace LondoSpark.Func;
 /// Shop.Domain.Preference domain = liked.ToFSharp();
 /// </code>
 /// </example>
-[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false, Inherited = false)]
+[AttributeUsage(AttributeTargets.Struct, AllowMultiple = false, Inherited = false)]
 public sealed class MirrorFSharpUnionAttribute : Attribute
 {
     /// <summary>Initialises the attribute with the F# union it mirrors.</summary>

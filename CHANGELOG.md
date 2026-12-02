@@ -32,10 +32,44 @@ Because it is pre-1.0, a minor version may contain breaking changes.
   `IUnion`, as `union` declarations do, so code holding an `object` can read the
   active case.
 
+- `[MirrorFSharpUnion(typeof(T))]` on a C# union declaration generates reflection-free
+  `ToFSharp` and `FromFSharp` conversions with the F# union it mirrors, switching on the
+  F# tag. The generator checks the two declarations agree and fails the build when they
+  do not (`LSF0106`-`LSF0118`, with `LSF0119` and `LSF0120` as warnings). An F# `option`
+  or `voption` payload crosses as `Option<T>` through `LondoSpark.Func.FSharp`, and
+  `LSF0001` covers mirrors. See `docs/union-mirroring.md`.
+- `LSF0006` warns on `FSharpType.GetUnionCases`, `FSharpValue.GetUnionFields`, and
+  `FSharpValue.MakeUnion`, called or passed as a method group.
+- `NonEmptyList<T>` implements `IEquatable<NonEmptyList<T>>`, comparing item by item.
+- `LSF0002` and the import code fix cover `Program<TOp, T>`'s `Done` and `Pending` cases.
+
 ### Changed
 
 - The `Runbook` example is one flat query over a `[MonadTransformer] Script<T>` instead of one
   nested method per check.
+- `Validation` failures compare their error lists item by item instead of by reference,
+  so two failures with equal errors are equal, as are the results `ToResult()` makes of them.
+- `ToString()` renders a null payload as `null` in every union: `Success(null)`,
+  `Failure(null)`, and `Done(null)`, matching `Some(null)`.
+- `Program` operations throw `ArgumentNullException` for a null delegate where it is
+  passed, as the transformer and generated operations already did.
+- `LSF0002` asks the semantic model only about names that are case names, and both it and
+  the import fix take `using static` directives inside namespaces and global ones in other
+  files into account, so the fix no longer adds a duplicate import.
+
+### Fixed
+
+- Generator diagnostics are reported against their syntax tree, so `#pragma warning disable`
+  and per-file severities apply to them.
+- The instruction-set generator writes enum, `float`, `double`, and `decimal` parameter
+  defaults as literals of their type, and recognises an instruction set by `[Union]` or
+  `IUnion` rather than by its constructors alone.
+- `[AsyncResult]` reports `LSF0103` for a record struct or a constrained type parameter
+  instead of generating code that does not compile, and both `[AsyncResult]` and
+  `[MonadTransformer]` types may name their type parameter `TOut`, `TNext`, `TIn`, or `TPure`.
+- `[MonadTransformer]` repeats using directives at the namespace depth they were declared
+  at, so a using that resolves relative to its namespace still resolves, and no longer
+  copies global usings.
 
 ## [0.4.0-prealpha.1] - 2026-11-25
 
@@ -56,10 +90,9 @@ Because it is pre-1.0, a minor version may contain breaking changes.
   `LSF0004` a `catch` that would swallow the short-circuit, and `LSF0005` a
   synchronous method that awaits a task. `LSF0103` reports an `[AsyncResult]` type of
   the wrong shape, and `LSF0001` now covers generated result types.
-
 - Examples: `AsyncCheckout` composes plain, `Task`, and `ValueTask` results in one
-  query, and again with `await`; `Runbook` runs one release runbook as a dry run, against a simulated machine,
-  and stepped by hand to an approval resumed both ways.
+  query, and again with `await`; `Runbook` runs one release runbook as a dry run,
+  against a simulated machine, and stepped by hand to an approval resumed both ways.
 
 ### Fixed
 

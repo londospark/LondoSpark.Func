@@ -358,6 +358,101 @@ public sealed class ImportUnionCasesTests
     }
 
     [Test]
+    public async Task ProgramCasesAreReportedAsImportable()
+    {
+        var diagnostics = await AnalyzeAsync(
+            """
+            using LondoSpark.Func;
+
+            public static class Sample
+            {
+                public static bool Finished(Program<int, string> program) => program is Program<int, string>.Done;
+            }
+            """);
+
+        await Assert.That(diagnostics.Length).IsEqualTo(1);
+        await Assert.That(diagnostics[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .IsEqualTo("Import 'LondoSpark.Func.Program<int, string>' to write 'Done' without its union type");
+    }
+
+    [Test]
+    public async Task MembersThatAreNotCaseNamesAreNotReported()
+    {
+        var diagnostics = await AnalyzeAsync(
+            """
+            using LondoSpark.Func;
+
+            public static class Sample
+            {
+                public static bool Present(Option<int> option) => option.HasValue && System.Math.PI > 3;
+            }
+            """);
+
+        await Assert.That(diagnostics).IsEmpty();
+    }
+
+    [Test]
+    public async Task AGlobalImportOfAnotherUnionInAnotherFileIsAConflict()
+    {
+        var diagnostics = await AnalyzeAsync(
+            """
+            using LondoSpark.Func;
+
+            public static class Sample
+            {
+                public static bool Ok(Result<int, string> result) => result is Result<int, string>.Success;
+            }
+            """,
+            "global using static LondoSpark.Func.Result<long, string>;");
+
+        await Assert.That(diagnostics).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnImportInsideTheNamespaceIsNotAddedAgain()
+    {
+        var fixedSource = await ApplyFixAsync(
+            """
+            using LondoSpark.Func;
+
+            namespace Sample
+            {
+                using static LondoSpark.Func.Result<int, string>;
+
+                public static class Reader
+                {
+                    public static bool Ok(Result<int, string> result) => result is Result<int, string>.Success;
+                }
+            }
+            """,
+            UnionCasesCanBeImportedAnalyzer.DiagnosticId,
+            "Add 'using static LondoSpark.Func.Result<int, string>;'");
+
+        await Assert.That(fixedSource.Split(ImportResult).Length).IsEqualTo(2);
+        await Assert.That(fixedSource).Contains("result is Success;");
+    }
+
+    [Test]
+    public async Task AGlobalImportInAnotherFileIsNotAddedAgain()
+    {
+        var fixedSource = await ApplyFixAsync(
+            """
+            using LondoSpark.Func;
+
+            public static class Reader
+            {
+                public static bool Ok(Result<int, string> result) => result is Result<int, string>.Success;
+            }
+            """,
+            UnionCasesCanBeImportedAnalyzer.DiagnosticId,
+            "Add 'using static LondoSpark.Func.Result<int, string>;'",
+            "global using static LondoSpark.Func.Result<int, string>;");
+
+        await Assert.That(fixedSource).DoesNotContain(ImportResult);
+        await Assert.That(fixedSource).Contains("result is Success;");
+    }
+
+    [Test]
     public async Task UnrelatedMissingTypesAreLeftAlone()
     {
         var titles = await FixTitlesAsync(
@@ -381,11 +476,11 @@ public sealed class ImportUnionCasesTests
             .Distinct(StringComparer.Ordinal)
             .Select(static path => MetadataReference.CreateFromFile(path));
 
-    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(string source)
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(string source, string? otherFile = null)
     {
         var compilation = CSharpCompilation.Create(
             "ImportTest",
-            [CSharpSyntaxTree.ParseText(source)],
+            otherFile is null ? [CSharpSyntaxTree.ParseText(source)] : [CSharpSyntaxTree.ParseText(source), CSharpSyntaxTree.ParseText(otherFile)],
             References(),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
@@ -399,9 +494,9 @@ public sealed class ImportUnionCasesTests
     private static async Task<List<string>> FixTitlesAsync(string source, string diagnosticId) =>
         [.. (await CollectActionsAsync(source, diagnosticId)).Actions.Select(static action => action.Title)];
 
-    private static async Task<string> ApplyFixAsync(string source, string diagnosticId, string titlePrefix)
+    private static async Task<string> ApplyFixAsync(string source, string diagnosticId, string titlePrefix, string? otherFile = null)
     {
-        var (document, actions) = await CollectActionsAsync(source, diagnosticId);
+        var (document, actions) = await CollectActionsAsync(source, diagnosticId, otherFile);
         var action = actions.FirstOrDefault(action => action.Title.StartsWith(titlePrefix, StringComparison.Ordinal))
             ?? throw new InvalidOperationException(
                 $"No fix starting '{titlePrefix}'; offered: {string.Join(", ", actions.Select(static action => action.Title))}");
@@ -411,7 +506,7 @@ public sealed class ImportUnionCasesTests
         return (await changed.GetDocument(document.Id)!.GetTextAsync()).ToString();
     }
 
-    private static async Task<(Document Document, List<CodeAction> Actions)> CollectActionsAsync(string source, string diagnosticId)
+    private static async Task<(Document Document, List<CodeAction> Actions)> CollectActionsAsync(string source, string diagnosticId, string? otherFile = null)
     {
         using var workspace = new AdhocWorkspace();
         var projectId = ProjectId.CreateNewId();
@@ -421,6 +516,8 @@ public sealed class ImportUnionCasesTests
             .WithProjectCompilationOptions(projectId, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddMetadataReferences(projectId, References())
             .AddDocument(documentId, "Sample.cs", source);
+        if (otherFile is not null)
+            solution = solution.AddDocument(DocumentId.CreateNewId(projectId), "GlobalUsings.cs", otherFile);
 
         var document = solution.GetDocument(documentId)!;
         var compilation = (await document.Project.GetCompilationAsync())!;
@@ -430,7 +527,8 @@ public sealed class ImportUnionCasesTests
 
         var actions = new List<CodeAction>();
         var provider = new ImportUnionCasesCodeFixProvider();
-        foreach (var diagnostic in diagnostics.Where(diagnostic => diagnostic.Id == diagnosticId))
+        var tree = await document.GetSyntaxTreeAsync();
+        foreach (var diagnostic in diagnostics.Where(diagnostic => diagnostic.Id == diagnosticId && diagnostic.Location.SourceTree == tree))
         {
             var context = new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), CancellationToken.None);
             await provider.RegisterCodeFixesAsync(context);

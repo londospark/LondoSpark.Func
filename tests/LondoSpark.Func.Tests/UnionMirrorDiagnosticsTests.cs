@@ -85,6 +85,10 @@ public sealed class UnionMirrorDiagnosticsTests
         await Assert.That(diagnostic.Id).IsEqualTo("LSF0111");
         await Assert.That(diagnostic.GetMessage(CultureInfo.InvariantCulture)).Contains("Unknown");
         await Assert.That(source).IsEmpty();
+
+        // Reported on the mirror's name, in source, so #pragma and .editorconfig severities apply.
+        await Assert.That(diagnostic.Location.IsInSource).IsTrue();
+        await Assert.That(diagnostic.Location.SourceTree!.ToString().Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)).IsEqualTo("Mirrored");
     }
 
     [Test]
@@ -456,7 +460,7 @@ public sealed class UnionMirrorDiagnosticsTests
             """);
 
         await Assert.That(diagnostics).IsEmpty();
-        await Assert.That(source).Contains("NewBoth(arg0, arg1)");
+        await Assert.That(source).Contains("NewBoth(@case.Name, @case.Count)");
     }
 
     [Test]
@@ -662,8 +666,135 @@ public sealed class UnionMirrorDiagnosticsTests
         await Assert.That(diagnostic.Id).IsEqualTo("LSF0120");
         await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Warning);
         await Assert.That(source).Contains("ToFSharp");
-        await Assert.That(source).Contains("ToFSharp");
+        await Assert.That(source).Contains("FromFSharp");
     }
+
+    [Test]
+    public async Task TheMirrorAttributeAppliesOnlyToStructs()
+    {
+        var usage = (AttributeUsageAttribute)Attribute.GetCustomAttribute(typeof(MirrorFSharpUnionAttribute), typeof(AttributeUsageAttribute))!;
+
+        await Assert.That(usage.ValidOn).IsEqualTo(AttributeTargets.Struct);
+    }
+
+    [Test]
+    public async Task APrivateRepresentationIsRejected()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public readonly record struct Shown;
+            public readonly record struct Concealed;
+
+            [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.Hidden))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Shown value) => Value = value;
+                public Mirrored(Concealed value) => Value = value;
+                public object? Value { get; }
+            }
+            """);
+
+        var diagnostic = diagnostics.Single();
+        await Assert.That(diagnostic.Id).IsEqualTo("LSF0118");
+        await Assert.That(diagnostic.GetMessage(CultureInfo.InvariantCulture)).Contains("private representation");
+        await Assert.That(source).IsEmpty();
+    }
+
+    [Test]
+    public async Task UseNullAsTrueValueIsFoundAmongOtherRepresentationFlags()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public readonly record struct Nowhere;
+            public sealed record Somewhere(int Item);
+
+            [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.NullTrueCombined))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Nowhere value) => Value = value;
+                public Mirrored(Somewhere value) => Value = value;
+                public object? Value { get; }
+            }
+            """);
+
+        await Assert.That(diagnostics.Single().Id).IsEqualTo("LSF0116");
+        await Assert.That(source).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACaseParameterWithoutAReadablePropertyIsAMismatch()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public readonly record struct Nothing;
+            public sealed class Text { public Text(string item) { } }
+            public sealed record Count(int Item);
+            public sealed record Both(string Name, int Count);
+
+            [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.Payload))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Nothing value) => Value = value;
+                public Mirrored(Text value) => Value = value;
+                public Mirrored(Count value) => Value = value;
+                public Mirrored(Both value) => Value = value;
+                public object? Value { get; }
+            }
+            """);
+
+        var diagnostic = diagnostics.Single();
+        await Assert.That(diagnostic.Id).IsEqualTo("LSF0113");
+        await Assert.That(diagnostic.GetMessage(CultureInfo.InvariantCulture)).Contains("'item' has no public property");
+        await Assert.That(source).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnInternalOrNestedMirrorGetsAMatchingConversionClass()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public readonly record struct Like;
+            public readonly record struct Curious;
+            public readonly record struct Neutral;
+            public readonly record struct Dislike;
+            public readonly record struct Unknown;
+
+            public static class Outer
+            {
+                [MirrorFSharpUnion(typeof(global::LondoSpark.Func.Fixtures.Preference))]
+                [System.Runtime.CompilerServices.Union]
+                internal readonly struct Mirrored
+                {
+                    public Mirrored(Like value) => Value = value;
+                    public Mirrored(Curious value) => Value = value;
+                    public Mirrored(Neutral value) => Value = value;
+                    public Mirrored(Dislike value) => Value = value;
+                    public Mirrored(Unknown value) => Value = value;
+                    public object? Value { get; }
+                }
+            }
+            """);
+
+        await Assert.That(diagnostics).IsEmpty();
+        await Assert.That(source).Contains("internal static class OuterMirroredMirror");
+        await Assert.That(source).Contains("global::Sample.Like _ =>");
+    }
+
     [Test]
     public async Task AnOptionPayloadConvertsThroughTheAdapter()
     {
@@ -688,8 +819,8 @@ public sealed class UnionMirrorDiagnosticsTests
             """);
 
         await Assert.That(diagnostics).IsEmpty();
-        await Assert.That(source).Contains("FSharpOptionExtensions.ToFSharpOption(arg0)");
-        await Assert.That(source).Contains("FSharpOptionExtensions.ToFSharpValueOption(arg0)");
+        await Assert.That(source).Contains("FSharpOptionExtensions.ToFSharpOption(@case.name)");
+        await Assert.That(source).Contains("FSharpOptionExtensions.ToFSharpValueOption(@case.handle)");
         await Assert.That(source).Contains("FSharpOptionExtensions.ToOption(");
     }
 

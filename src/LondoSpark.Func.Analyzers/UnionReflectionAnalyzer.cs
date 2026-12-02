@@ -25,7 +25,7 @@ public sealed class UnionReflectionAnalyzer : DiagnosticAnalyzer
         "Union reflection is not needed",
         "'{0}' reflects over a union; call the generated mirror conversion, or a PreCompute reader on a hot path",
         "Usage",
-        DiagnosticSeverity.Error,
+        DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "GetUnionCases, GetUnionFields, and MakeUnion allocate and switch at runtime. A mirrored union converts through a generated tag switch, and PreComputeUnionTagReader or PreComputeUnionReader is the allocation-free way to read a union whose type is only known at runtime.",
         helpLinkUri: "https://github.com/londospark/LondoSpark.Func/blob/main/docs/union-mirroring.md");
@@ -50,13 +50,22 @@ public sealed class UnionReflectionAnalyzer : DiagnosticAnalyzer
 
             compilationContext.RegisterOperationAction(
                 operationContext => Report(operationContext, value, type),
-                OperationKind.Invocation);
+                OperationKind.Invocation,
+                OperationKind.MethodReference);
         });
     }
 
     private static void Report(OperationAnalysisContext context, INamedTypeSymbol? value, INamedTypeSymbol? type)
     {
-        if (context.Operation is not IInvocationOperation { TargetMethod: { IsStatic: true, ContainingType: { } containing } method })
+        // A call, or a method group such as 'Func<...> read = FSharpValue.GetUnionFields;'.
+        var method = context.Operation switch
+        {
+            IInvocationOperation invocation => invocation.TargetMethod,
+            IMethodReferenceOperation reference => reference.Method,
+            _ => null
+        };
+
+        if (method is not { IsStatic: true, ContainingType: { } containing })
             return;
 
         var reflected = SymbolEqualityComparer.Default.Equals(containing, value)

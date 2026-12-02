@@ -99,7 +99,7 @@ public readonly struct Program<TOp, T> : IUnion
     public override string ToString() =>
         _tag switch
         {
-            DoneTag => $"Done({_value})",
+            DoneTag => _value is null ? "Done(null)" : $"Done({_value})",
             PendingTag => $"Pending({(_instruction is IUnion union ? union.Value : _instruction)})",
             _ => "Program(default)"
         };
@@ -200,27 +200,33 @@ public static class ProgramExtensions
         /// <typeparam name="TOut">The transformed type.</typeparam>
         /// <param name="selector">The transformation.</param>
         /// <returns>A program that runs the same instructions and finishes with the transformed value.</returns>
-        public Program<TOp, TOut> Select<TOut>(Func<T, TOut> selector) =>
-            program switch
+        public Program<TOp, TOut> Select<TOut>(Func<T, TOut> selector)
+        {
+            ArgumentNullException.ThrowIfNull(selector);
+            return program switch
             {
                 Program<TOp, T>.Done(var value) => new Program<TOp, TOut>.Done(selector(value)),
                 Program<TOp, T>.Pending(var instruction, var next) =>
                     new Program<TOp, TOut>.Pending(instruction, next.Then<TOut>(new Mapped<TOp, T, TOut>(selector))),
                 null => throw NoCase.Program()
             };
+        }
 
         /// <summary>Runs this program, then the program <paramref name="binder"/> builds from its value.</summary>
         /// <typeparam name="TOut">The value type of the second program.</typeparam>
         /// <param name="binder">Builds the rest of the program.</param>
         /// <returns>The sequenced program.</returns>
-        public Program<TOp, TOut> Bind<TOut>(Func<T, Program<TOp, TOut>> binder) =>
-            program switch
+        public Program<TOp, TOut> Bind<TOut>(Func<T, Program<TOp, TOut>> binder)
+        {
+            ArgumentNullException.ThrowIfNull(binder);
+            return program switch
             {
                 Program<TOp, T>.Done(var value) => binder(value),
                 Program<TOp, T>.Pending(var instruction, var next) =>
                     new Program<TOp, TOut>.Pending(instruction, next.Then<TOut>(new Bound<TOp, T, TOut>(binder))),
                 null => throw NoCase.Program()
             };
+        }
 
         /// <summary>Provides query-syntax composition; use <c>Bind</c> for fluent code.</summary>
         /// <typeparam name="TOut">The value type of the second program.</typeparam>
@@ -237,14 +243,18 @@ public static class ProgramExtensions
         /// <returns>The sequenced, projected program.</returns>
         public Program<TOp, TResult> SelectMany<TNext, TResult>(
             Func<T, Program<TOp, TNext>> next,
-            Func<T, TNext, TResult> project) =>
-            program switch
+            Func<T, TNext, TResult> project)
+        {
+            ArgumentNullException.ThrowIfNull(next);
+            ArgumentNullException.ThrowIfNull(project);
+            return program switch
             {
                 Program<TOp, T>.Done(var value) => Projected<TOp, T, TNext, TResult>.Project(value, next(value), project),
                 Program<TOp, T>.Pending(var instruction, var rest) =>
                     new Program<TOp, TResult>.Pending(instruction, rest.Then<TResult>(new Sequenced<TOp, T, TNext, TResult>(next, project))),
                 null => throw NoCase.Program()
             };
+        }
 
         /// <summary>Runs the program, answering each instruction with an untyped interpreter.</summary>
         /// <param name="interpreter">Answers an instruction with its result, boxed.</param>

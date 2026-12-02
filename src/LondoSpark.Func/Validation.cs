@@ -18,8 +18,7 @@ namespace LondoSpark.Func;
 /// is <see langword="false"/>, the case patterns do not match, and <see cref="Value"/> and every extension method throw
 /// <see cref="InvalidOperationException"/>.
 /// Cases are stored inline, so constructing and transforming a validation does not box. Equality compares the active
-/// case; failures compare their <see cref="NonEmptyList{T}"/> by reference, because the list does not define
-/// structural equality.
+/// case and its payload; failures compare their <see cref="NonEmptyList{T}"/> item by item.
 /// </remarks>
 [Union]
 public readonly struct Validation<TSuccess, TValidationError> : IEquatable<Validation<TSuccess, TValidationError>>, IUnion
@@ -81,13 +80,13 @@ public readonly struct Validation<TSuccess, TValidationError> : IEquatable<Valid
 
     /// <summary>Determines whether this validation has the same case and payload as <paramref name="other"/>.</summary>
     /// <param name="other">The validation to compare.</param>
-    /// <returns><see langword="true"/> for equal successes, the same error list, or two default values.</returns>
+    /// <returns><see langword="true"/> for equal successes, equal error lists, or two default values.</returns>
     public bool Equals(Validation<TSuccess, TValidationError> other) =>
         _tag == other._tag
         && (_tag switch
         {
             SuccessTag => EqualityComparer<TSuccess>.Default.Equals(_success, other._success),
-            FailureTag => ReferenceEquals(_errors, other._errors),
+            FailureTag => _errors!.Equals(other._errors),
             _ => true
         });
 
@@ -100,7 +99,7 @@ public readonly struct Validation<TSuccess, TValidationError> : IEquatable<Valid
         _tag switch
         {
             SuccessTag => HashCode.Combine(SuccessTag, _success),
-            FailureTag => HashCode.Combine(FailureTag, RuntimeHelpers.GetHashCode(_errors)),
+            FailureTag => HashCode.Combine(FailureTag, _errors),
             _ => _tag
         };
 
@@ -123,7 +122,7 @@ public readonly struct Validation<TSuccess, TValidationError> : IEquatable<Valid
     public override string ToString() =>
         _tag switch
         {
-            SuccessTag => $"Success({_success})",
+            SuccessTag => _success is null ? "Success(null)" : $"Success({_success})",
             FailureTag => $"Failure({_errors!.ToSeparatedString(", ")})",
             _ => "Validation(default)"
         };
@@ -179,8 +178,9 @@ public static class Validation
 /// <see cref="Append"/> reuses spare capacity when the receiver is the newest list over its buffer, so a chain of
 /// applicative steps accumulates errors in amortised linear time instead of copying every earlier error at each step.
 /// Items visible through an existing list are never overwritten, so every list stays immutable and safe to share.
+/// Lists compare item by item, using the default comparer for <typeparamref name="T"/>.
 /// </remarks>
-public sealed class NonEmptyList<T> : IReadOnlyList<T>
+public sealed class NonEmptyList<T> : IReadOnlyList<T>, IEquatable<NonEmptyList<T>>
 {
     private readonly T[] _items;
     private readonly int _count;
@@ -249,6 +249,29 @@ public sealed class NonEmptyList<T> : IReadOnlyList<T>
         AsSpan().CopyTo(grown);
         other.AsSpan().CopyTo(grown.AsSpan(_count));
         return new NonEmptyList<T>(grown, combinedCount, new StrongBox<int>(combinedCount));
+    }
+
+    /// <summary>Determines whether both lists hold equal items in the same order.</summary>
+    /// <param name="other">The list to compare.</param>
+    /// <returns><see langword="true"/> when the lists have the same count and pairwise equal items.</returns>
+    public bool Equals(NonEmptyList<T>? other) =>
+        other is not null
+        && (ReferenceEquals(this, other) || AsSpan().SequenceEqual(other.AsSpan(), EqualityComparer<T>.Default));
+
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) =>
+        Equals(obj as NonEmptyList<T>);
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (var item in AsSpan())
+        {
+            hash.Add(item);
+        }
+
+        return hash.ToHashCode();
     }
 
     /// <summary>Joins every item with <paramref name="separator"/>, which reads natural for validation messages.</summary>

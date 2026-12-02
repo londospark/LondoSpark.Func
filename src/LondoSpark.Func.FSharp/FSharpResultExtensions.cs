@@ -30,7 +30,6 @@ public static class FSharpResultExtensions
         {
             Result<TSuccess, TFailure>.Success(var success) => FSharpResult<TSuccess, TFailure>.NewOk(success),
             Result<TSuccess, TFailure>.Failure(var failure) => FSharpResult<TSuccess, TFailure>.NewError(failure),
-            null => throw new InvalidOperationException(
-                "A default result contains no case. Construct results with Result.Return or Result.Failure.")
+            null => throw NoCase.Result()
         };
 }

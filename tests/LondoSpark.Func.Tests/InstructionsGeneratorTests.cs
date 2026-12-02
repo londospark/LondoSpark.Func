@@ -78,6 +78,26 @@ public sealed class InstructionsGeneratorTests
     }
 
     [Test]
+    public async Task AStructWithOneParameterConstructorsIsNotAUnion()
+    {
+        var (diagnostics, source) = Generate("""
+            using LondoSpark.Func;
+
+            namespace Sample;
+
+            public sealed record Ask(string Prompt) : IInstruction<string>;
+
+            public readonly record struct Op(Ask Ask);
+
+            [Instructions<Op>]
+            public static partial class Script;
+            """);
+
+        await Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id)).IsEquivalentTo(["LSF0101"]);
+        await Assert.That(source).IsEmpty();
+    }
+
+    [Test]
     public async Task TheInstructionSetMustBeAUnion()
     {
         var (diagnostics, source) = Generate("""

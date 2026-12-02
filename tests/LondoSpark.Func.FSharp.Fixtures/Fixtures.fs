@@ -90,3 +90,21 @@ type Aliases =
     | Nickname of name: string option
     | Handle of handle: string voption
     | Absent
+
+/// <summary>A union whose cases are private to its module: C# cannot construct them.</summary>
+type Hidden =
+    private
+    | Shown
+    | Concealed
+
+    static member Make(shown: bool) = if shown then Shown else Concealed
+
+/// <summary>UseNullAsTrueValue combined with another representation flag.</summary>
+[<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue ||| CompilationRepresentationFlags.Instance)>]
+type NullTrueCombined =
+    | Nowhere
+    | Somewhere of int
+
+/// <summary>One nullary case: F# omits Tags and the New factory.</summary>
+type Lonely =
+    | Alone

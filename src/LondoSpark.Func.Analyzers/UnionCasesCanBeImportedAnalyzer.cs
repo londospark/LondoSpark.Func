@@ -41,18 +41,30 @@ public sealed class UnionCasesCanBeImportedAnalyzer : DiagnosticAnalyzer
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
-        context.RegisterSyntaxNodeAction(
-            AnalyzeQualifiedName,
-            SyntaxKind.QualifiedName,
-            SyntaxKind.SimpleMemberAccessExpression);
+        context.RegisterCompilationStartAction(start =>
+        {
+            // Every member access in the compilation reaches this rule, so names that cannot be a case are rejected
+            // before the semantic model is asked anything.
+            var caseNames = UnionCaseNames.AllCaseNames(start.Compilation);
+            if (caseNames.IsEmpty)
+                return;
+
+            start.RegisterSyntaxNodeAction(
+                nodeContext => AnalyzeQualifiedName(nodeContext, caseNames),
+                SyntaxKind.QualifiedName,
+                SyntaxKind.SimpleMemberAccessExpression);
+        });
     }
 
-    private static void AnalyzeQualifiedName(SyntaxNodeAnalysisContext context)
+    private static void AnalyzeQualifiedName(SyntaxNodeAnalysisContext context, ImmutableHashSet<string> caseNames)
     {
         // A case is a qualified name in type position and a member access in a constant pattern; only the outermost
         // name of a chain names the case, and using directives name types, not cases.
-        if (!UnionCaseNames.TryGetQualifiedCase(context.Node, out var unionName, out _))
+        if (!UnionCaseNames.TryGetQualifiedCase(context.Node, out var unionName, out var caseName)
+            || !caseNames.Contains(caseName.Identifier.ValueText))
+        {
             return;
+        }
 
         var name = context.Node;
         var symbol = context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol;
@@ -77,7 +89,7 @@ public sealed class UnionCasesCanBeImportedAnalyzer : DiagnosticAnalyzer
 
     /// <summary>Determines whether a static import of <paramref name="union"/> would make a case name ambiguous.</summary>
     /// <param name="model">The semantic model of the file.</param>
-    /// <param name="node">A node in the file.</param>
+    /// <param name="node">A node in the file; its own imports and every global import count.</param>
     /// <param name="union">The union that would be imported.</param>
     /// <param name="cancellationToken">Cancels the lookup.</param>
     /// <returns><see langword="true"/> when another imported union already supplies a case with the same name.</returns>
@@ -87,22 +99,15 @@ public sealed class UnionCasesCanBeImportedAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol union,
         System.Threading.CancellationToken cancellationToken)
     {
-        var root = node.SyntaxTree.GetRoot(cancellationToken);
         var caseNames = UnionCaseNames.CaseNames(union).ToImmutableHashSet();
 
-        foreach (var directive in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
+        foreach (var imported in UnionCaseNames.StaticImports(model, cancellationToken))
         {
-            if (directive.StaticKeyword.IsKind(SyntaxKind.None) || directive.Alias is not null || directive.NamespaceOrType is null)
-                continue;
-
-            if (model.GetSymbolInfo(directive.NamespaceOrType, cancellationToken).Symbol is not INamedTypeSymbol imported
-                || SymbolEqualityComparer.Default.Equals(imported, union))
+            if (!SymbolEqualityComparer.Default.Equals(imported, union)
+                && UnionCaseNames.CaseNames(imported).Any(caseNames.Contains))
             {
-                continue;
-            }
-
-            if (UnionCaseNames.CaseNames(imported).Any(caseNames.Contains))
                 return true;
+            }
         }
 
         return false;

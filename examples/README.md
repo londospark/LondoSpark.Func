@@ -28,8 +28,8 @@ dotnet run --project examples/Runbook
 
 ## What the examples ask of the library
 
-The examples build against the shipped packages, so a helper that is missing shows up
-as glue in the example rather than as a note here. The one piece of glue left:
+The examples reference the library projects the packages are built from, so a helper
+that is missing shows up as glue in the example rather than as a note here. The one piece of glue left:
 
 - **Arguments as options.** `ConsolePipeline` calls
   `args.ElementAtOrDefault(n).ToOption()` for each positional argument, which obscures

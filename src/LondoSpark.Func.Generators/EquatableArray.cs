@@ -3,8 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Text;
 
 namespace LondoSpark.Func.Generators;
 
@@ -43,14 +41,4 @@ internal readonly struct EquatableArray<T>(ImmutableArray<T> items) : IEquatable
 
     IEnumerator IEnumerable.GetEnumerator() =>
         GetEnumerator();
-}
-
-/// <summary>A location without a syntax tree reference, so diagnostics can be cached with the model.</summary>
-internal sealed record LocationInfo(string FilePath, TextSpan Span, LinePositionSpan LineSpan)
-{
-    public static LocationInfo From(Location location) =>
-        new(location.SourceTree?.FilePath ?? string.Empty, location.SourceSpan, location.GetLineSpan().Span);
-
-    public Location ToLocation() =>
-        Location.Create(FilePath, Span, LineSpan);
 }

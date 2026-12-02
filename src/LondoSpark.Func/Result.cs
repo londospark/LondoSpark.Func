@@ -157,12 +157,12 @@ public readonly struct Result<TSuccess, TFailure> : IEquatable<Result<TSuccess, 
     }
 
     /// <summary>Renders the active case so success and failure are visible in logs.</summary>
-    /// <returns><c>Success(value)</c>, <c>Failure(error)</c>, or <c>Result(default)</c> when there is no case.</returns>
+    /// <returns><c>Success(value)</c>, <c>Failure(error)</c>, <c>null</c> in place of a null payload, or <c>Result(default)</c> when there is no case.</returns>
     public override string ToString() =>
         _tag switch
         {
-            SuccessTag => $"Success({_success})",
-            FailureTag => $"Failure({_failure})",
+            SuccessTag => _success is null ? "Success(null)" : $"Success({_success})",
+            FailureTag => _failure is null ? "Failure(null)" : $"Failure({_failure})",
             _ => "Result(default)"
         };
 

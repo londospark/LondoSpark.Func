@@ -23,6 +23,10 @@ namespace LondoSpark.Func;
 /// </remarks>
 public static class ResultAsyncQueries
 {
+    // The ValueTask operators are classic extension methods, not an extension block: CA2012 accepts a ValueTask passed
+    // as an argument, but reports one used as an extension block's receiver, which would flag every query a caller
+    // writes. Task and plain receivers have no such rule, so they use extension blocks.
+
     /// <summary>Transforms the eventual success, carrying a failure unchanged.</summary>
     /// <typeparam name="TSuccess">The success type of the first step.</typeparam>
     /// <typeparam name="TFailure">The failure type every step shares.</typeparam>
@@ -89,7 +93,6 @@ public static class ResultAsyncQueries
         Func<TSuccess, Result<TNext, TFailure>> next,
         Func<TSuccess, TNext, TResult> project) =>
         (await source.ConfigureAwait(false)).SelectMany(next, project);
-
 
     extension<TSuccess, TFailure>(Task<Result<TSuccess, TFailure>> source)
     {

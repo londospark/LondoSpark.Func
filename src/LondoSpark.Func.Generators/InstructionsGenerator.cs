@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
@@ -65,13 +66,14 @@ public sealed class InstructionsGenerator : IIncrementalGenerator
             static (node, _) => node is ClassDeclarationSyntax,
             static (attributeContext, _) => Describe(attributeContext));
 
+        GeneratorDiagnostics.Register(
+            context,
+            sets,
+            static (set, trees) => set.Problems.Select(problem => problem.ToDiagnostic(trees)),
+            static set => !set.Problems.IsEmpty);
+
         context.RegisterSourceOutput(sets, static (output, set) =>
         {
-            foreach (var problem in set.Problems)
-            {
-                output.ReportDiagnostic(problem.ToDiagnostic());
-            }
-
             if (set.Problems.IsEmpty)
             {
                 output.AddSource($"{set.HintName}.Instructions.g.cs", Render(set));
@@ -108,7 +110,7 @@ public sealed class InstructionsGenerator : IIncrementalGenerator
                 .Where(caseType => !SymbolEqualityComparer.Default.Equals(caseType, op))
                 .ToList();
 
-        if (op is null || !op.IsValueType || caseTypes.Count == 0)
+        if (op is null || !op.IsValueType || !IsUnion(op) || caseTypes.Count == 0)
         {
             problems.Add(new Problem(NotAUnion, location, op?.Name ?? "?"));
         }
@@ -149,6 +151,13 @@ public sealed class InstructionsGenerator : IIncrementalGenerator
             new EquatableArray<Problem>([.. problems]));
     }
 
+    // A union declaration, or a hand-written union, carries [Union] or implements IUnion; a struct that merely has
+    // one-parameter constructors is not an instruction set.
+    private static bool IsUnion(INamedTypeSymbol type) =>
+        type.GetAttributes().Any(static attribute => attribute.AttributeClass is { } attributeClass
+            && MetadataName(attributeClass) == "System.Runtime.CompilerServices.UnionAttribute")
+        || type.AllInterfaces.Any(static candidate => MetadataName(candidate) == "System.Runtime.CompilerServices.IUnion");
+
     private static string MetadataName(INamedTypeSymbol type) =>
         type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() + "." + type.MetadataName : type.MetadataName;
 
@@ -160,8 +169,38 @@ public sealed class InstructionsGenerator : IIncrementalGenerator
             return text;
         }
 
-        var value = parameter.ExplicitDefaultValue;
-        return text + " = " + (value is null ? "default" : SymbolDisplay.FormatPrimitive(value, quoteStrings: true, useHexadecimalNumbers: false));
+        return text + " = " + DefaultLiteral(parameter.Type, parameter.ExplicitDefaultValue);
+    }
+
+    // A literal the parameter's type accepts: metadata stores an enum default as its underlying number and a float
+    // as a bare number, neither of which converts implicitly, so both are written with their type.
+    private static string DefaultLiteral(ITypeSymbol type, object? value)
+    {
+        if (value is null)
+        {
+            return "default";
+        }
+
+        var underlying = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : type;
+        var literal = value switch
+        {
+            float single when float.IsNaN(single) => "global::System.Single.NaN",
+            float single when float.IsPositiveInfinity(single) => "global::System.Single.PositiveInfinity",
+            float single when float.IsNegativeInfinity(single) => "global::System.Single.NegativeInfinity",
+            float single => single.ToString("R", CultureInfo.InvariantCulture) + "F",
+            double number when double.IsNaN(number) => "global::System.Double.NaN",
+            double number when double.IsPositiveInfinity(number) => "global::System.Double.PositiveInfinity",
+            double number when double.IsNegativeInfinity(number) => "global::System.Double.NegativeInfinity",
+            double number => number.ToString("R", CultureInfo.InvariantCulture) + "D",
+            decimal money => money.ToString(CultureInfo.InvariantCulture) + "M",
+            _ => SymbolDisplay.FormatPrimitive(value, quoteStrings: true, useHexadecimalNumbers: false)
+        };
+
+        return underlying.TypeKind == TypeKind.Enum
+            ? $"({underlying.ToDisplayString(TypeFormat)})({literal})"
+            : literal;
     }
 
     private static string Identifier(string name) =>
@@ -313,7 +352,7 @@ public sealed class InstructionsGenerator : IIncrementalGenerator
 
     private sealed record Problem(DiagnosticDescriptor Descriptor, LocationInfo Location, string Argument)
     {
-        public Diagnostic ToDiagnostic() =>
-            Diagnostic.Create(Descriptor, Location.ToLocation(), Argument);
+        public Diagnostic ToDiagnostic(ImmutableArray<SyntaxTree> trees) =>
+            Diagnostic.Create(Descriptor, Location.ToLocation(trees), Argument);
     }
 }

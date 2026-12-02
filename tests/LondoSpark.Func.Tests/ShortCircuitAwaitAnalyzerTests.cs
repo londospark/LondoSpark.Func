@@ -123,6 +123,9 @@ public sealed class ShortCircuitAwaitAnalyzerTests
     [Arguments("[AsyncResult<string>] public partial struct Pair<A, B>;")]
     [Arguments("[AsyncResult<string>] public struct Plain<T>;")]
     [Arguments("public static class Outer { [AsyncResult<string>] public partial struct Inner<T>; }")]
+    [Arguments("[AsyncResult<string>] public partial struct Constrained<T> where T : class;")]
+    [Arguments("[AsyncResult<string>] public partial struct Shaped<T> where T : System.IComparable<T>;")]
+    [Arguments("[AsyncResult<string>] public readonly partial record struct Recorded<T>;")]
     public async Task AnAsyncResultTypeMustBeATopLevelPartialStructWithOneTypeParameter(string declaration)
     {
         var compilation = CSharpCompilation.Create(

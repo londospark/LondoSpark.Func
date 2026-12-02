@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -11,7 +11,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <Authors>LondoSpark</Authors>
     <Description>Small functional primitives for explicit absence and expected failure in C#.</Description>
-    <PackageTags>functional;option;result;fsharp</PackageTags>
+    <PackageTags>functional;option;result;validation</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/londospark/LondoSpark.Func</RepositoryUrl>
@@ -33,6 +33,12 @@
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The adapters throw the core's own messages for a value with no case. -->
+    <InternalsVisibleTo Include="LondoSpark.Func.AspNetCore" />
+    <InternalsVisibleTo Include="LondoSpark.Func.FSharp" />
   </ItemGroup>
 
   <ItemGroup>

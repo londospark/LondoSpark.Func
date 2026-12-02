@@ -76,8 +76,8 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
 
     internal static readonly DiagnosticDescriptor ValueTypeUnion = new(
         "LSF0118",
-        "Struct and generic F# unions are not supported",
-        "'{0}' is a {1}; only reference-type, non-generic F# unions can be mirrored in this version",
+        "Struct, generic, and private F# unions are not supported",
+        "'{0}' is a {1}; only public, reference-type, non-generic F# unions can be mirrored in this version",
         "Usage",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -157,13 +157,14 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             static (_, _) => true,
             static (attributeContext, _) => Describe(attributeContext));
 
+        GeneratorDiagnostics.Register(
+            context,
+            models,
+            static (model, trees) => model.Problems.Select(problem => problem.ToDiagnostic(trees)),
+            static model => !model.Problems.IsEmpty);
+
         context.RegisterSourceOutput(models, static (output, model) =>
         {
-            foreach (var problem in model.Problems)
-            {
-                output.ReportDiagnostic(problem.ToDiagnostic());
-            }
-
             if (model.Problems.All(static problem => problem.Descriptor.DefaultSeverity != DiagnosticSeverity.Error)
                 && !model.Cases.IsEmpty)
             {
@@ -174,7 +175,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
 
     private static MirrorModel Describe(GeneratorAttributeSyntaxContext context)
     {
-        var location = LocationInfo.From(context.TargetNode.GetLocation());
+        var location = LocationInfo.From(context.TargetSymbol.Locations.FirstOrDefault() ?? context.TargetNode.GetLocation());
         var problems = new List<Problem>();
 
         if (context.TargetSymbol is not INamedTypeSymbol mirror)
@@ -235,12 +236,12 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             return Failed(mirror, union, problems);
         }
 
-        if (union.TypeParameters.Length > 0 || union.IsValueType)
+        if (union.TypeParameters.Length > 0 || union.IsValueType || HasPrivateRepresentation(union))
         {
-            problems.Add(new Problem(
-                ValueTypeUnion,
-                location,
-                new EquatableArray<string>([union.Name, union.IsValueType ? "struct union" : "generic union"])));
+            var kind = union.IsValueType ? "struct union"
+                : union.TypeParameters.Length > 0 ? "generic union"
+                : "union with a private representation";
+            problems.Add(new Problem(ValueTypeUnion, location, new EquatableArray<string>([union.Name, kind])));
             return Failed(mirror, union, problems);
         }
 
@@ -296,7 +297,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
         foreach (var (name, tag) in cases)
         {
             var caseType = declared[name];
-            var fields = CaseFields(union.GetTypeMembers(name).FirstOrDefault());
+            var (fields, fieldsOnUnion) = CaseFields(union, name, tag);
             var declaredFields = DeclaredFields(caseType, fields.Length);
             if (declaredFields is null)
             {
@@ -304,6 +305,28 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                     PayloadMismatch,
                     location,
                     new EquatableArray<string>([name, $"no public constructor takes {fields.Length} parameter(s)"])));
+                continue;
+            }
+
+            // The conversion reads each mirror field through its property, so every constructor parameter needs one.
+            var readers = new List<string>(fields.Length);
+            foreach (var parameter in declaredFields.Value)
+            {
+                if (ReadableProperty(caseType, parameter.Name) is { } property)
+                {
+                    readers.Add(property);
+                }
+                else
+                {
+                    problems.Add(new Problem(
+                        PayloadMismatch,
+                        location,
+                        new EquatableArray<string>([name, $"parameter '{parameter.Name}' has no public property of the same name to read it back"])));
+                }
+            }
+
+            if (readers.Count != fields.Length)
+            {
                 continue;
             }
 
@@ -392,14 +415,16 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                 name,
                 caseType.ToDisplayString(TypeFormat),
                 tag,
-                new EquatableArray<MirrorField>([.. fields.Select(field => new MirrorField(field.Name, payloads.Classify(field.Type)))])));
+                fieldsOnUnion,
+                new EquatableArray<MirrorField>([.. fields.Select((field, index) => new MirrorField(field.Name, readers[index], payloads.Classify(field.Type)))])));
         }
 
         return problems.Any(static problem => problem.Descriptor.DefaultSeverity == DiagnosticSeverity.Error)
             ? Failed(mirror, union, problems)
             : new MirrorModel(
                 mirror.ContainingNamespace.IsGlobalNamespace ? null : mirror.ContainingNamespace.ToDisplayString(),
-                mirror.Name,
+                ClassName(mirror),
+                AccessModifier(mirror),
                 mirror.ToDisplayString(TypeFormat),
                 Hint(mirror),
                 union.ToDisplayString(TypeFormat),
@@ -407,31 +432,25 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                 new EquatableArray<Problem>([.. problems]));
     }
 
-    private static bool IsFSharpUnion(INamedTypeSymbol type)    {
-        foreach (var attribute in type.GetAttributes())
-        {
-            if (attribute.AttributeClass is not { } attributeClass
-                || attributeClass.ToDisplayString() != CompilationMappingMetadataName
-                || attribute.ConstructorArguments.Length == 0)
-            {
-                continue;
-            }
+    // SourceConstructFlags: the low five bits are the kind, and NonPublicRepresentation is a flag above them.
+    private const int KindMask = 31;
+    private const int SumTypeKind = 1;
+    private const int FieldKind = 4;
+    private const int NonPublicRepresentation = 32;
 
-            var argument = attribute.ConstructorArguments[0];
-            if (argument.Type is not INamedTypeSymbol flags)
-            {
-                continue;
-            }
+    private static bool IsFSharpUnion(INamedTypeSymbol type) =>
+        SourceConstructFlags(type) is { } flags && (flags & KindMask) == SumTypeKind;
 
-            var sumType = flags.GetMembers("SumType").OfType<IFieldSymbol>().FirstOrDefault();
-            if (sumType?.ConstantValue is { } constant && Equals(constant, argument.Value))
-            {
-                return true;
-            }
-        }
+    private static bool HasPrivateRepresentation(INamedTypeSymbol type) =>
+        SourceConstructFlags(type) is { } flags && (flags & NonPublicRepresentation) != 0;
 
-        return false;
-    }
+    private static int? SourceConstructFlags(ISymbol symbol) =>
+        CompilationMapping(symbol)?.ConstructorArguments[0].Value as int?;
+
+    private static AttributeData? CompilationMapping(ISymbol symbol) =>
+        symbol.GetAttributes().FirstOrDefault(static attribute =>
+            attribute.AttributeClass?.ToDisplayString() == CompilationMappingMetadataName
+            && attribute.ConstructorArguments.Length > 0);
 
     private static bool HasAttribute(INamedTypeSymbol type, string attributeName)
     {
@@ -463,8 +482,10 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var flag = flags.GetMembers(flagName).OfType<IFieldSymbol>().FirstOrDefault();
-            if (flag?.ConstantValue is { } constant && Equals(constant, argument.Value))
+            // The flags combine, so test the one bit rather than the whole value.
+            if (flags.GetMembers(flagName).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is int flag
+                && argument.Value is int value
+                && (value & flag) == flag)
             {
                 return true;
             }
@@ -489,14 +510,24 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             return builder.ToImmutable();
         }
 
-        // A union with one case needs no tag, so F# may omit Tags. Its New factory still names the case.
+        // A union with one case needs no tag, so F# may omit Tags. Its New factory still names a case with fields,
+        // and a nullary case is a static property of the union's own type.
         foreach (var member in union.GetMembers())
         {
-            if (member is IMethodSymbol { IsStatic: true, Parameters.Length: 1 } factory
+            if (member is IMethodSymbol { IsStatic: true, Parameters.Length: > 0 } factory
                 && factory.Name.StartsWith("New", StringComparison.Ordinal)
                 && SymbolEqualityComparer.Default.Equals(factory.ReturnType, union))
             {
                 return [(factory.Name.Substring(3), 0)];
+            }
+        }
+
+        foreach (var member in union.GetMembers())
+        {
+            if (member is IPropertySymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public } property
+                && SymbolEqualityComparer.Default.Equals(property.Type, union))
+            {
+                return [(property.Name, 0)];
             }
         }
 
@@ -528,24 +559,39 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
         return cases;
     }
 
-    private static ImmutableArray<FieldShape> CaseFields(INamedTypeSymbol? caseType)    {
-        if (caseType is null)
-        {
-            return [];
-        }
+    // F# marks each field property with CompilationMapping(Field, tag, index). A case with fields has its own nested
+    // type, except in a single-case union, whose fields sit on the union type itself.
+    private static (ImmutableArray<FieldShape> Fields, bool OnUnion) CaseFields(INamedTypeSymbol union, string name, int tag)
+    {
+        var nested = union.GetTypeMembers(name).FirstOrDefault();
+        var holder = nested ?? union;
 
-        var builder = ImmutableArray.CreateBuilder<FieldShape>();
-        foreach (var member in caseType.GetMembers())
-        {
-            if (member is IPropertySymbol { DeclaredAccessibility: Accessibility.Public, IsStatic: false } property
-                && property.Parameters.IsEmpty)
-            {
-                builder.Add(new FieldShape(property.Name, property.Type, property.Type.ToDisplayString(TypeFormat), property.NullableAnnotation));
-            }
-        }
+        var fields = holder.GetMembers()
+            .OfType<IPropertySymbol>()
+            .Where(static property => property is { DeclaredAccessibility: Accessibility.Public, IsStatic: false, Parameters.IsEmpty: true })
+            .Select(property => (Property: property, Mapping: CompilationMapping(property)))
+            .Where(candidate => candidate.Mapping is { ConstructorArguments: { Length: 3 } arguments }
+                && arguments[0].Value is int flags
+                && (flags & KindMask) == FieldKind
+                && arguments[1].Value is int variant
+                && variant == tag)
+            .OrderBy(static candidate => (int)candidate.Mapping!.ConstructorArguments[2].Value!)
+            .Select(static candidate => new FieldShape(
+                candidate.Property.Name,
+                candidate.Property.Type,
+                candidate.Property.Type.ToDisplayString(TypeFormat),
+                candidate.Property.NullableAnnotation))
+            .ToImmutableArray();
 
-        return builder.ToImmutable();
+        return (fields, nested is null && !fields.IsEmpty);
     }
+
+    private static string? ReadableProperty(INamedTypeSymbol caseType, string parameterName) =>
+        caseType.GetMembers()
+            .OfType<IPropertySymbol>()
+            .FirstOrDefault(property => property is { DeclaredAccessibility: Accessibility.Public, IsStatic: false, GetMethod: not null, Parameters.IsEmpty: true }
+                && string.Equals(property.Name, parameterName, StringComparison.OrdinalIgnoreCase))
+            ?.Name;
 
     private static ImmutableArray<ParameterShape>? DeclaredFields(INamedTypeSymbol caseType, int arity)
     {
@@ -662,22 +708,47 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
     }
 
     private static MirrorModel Invalid(LocationInfo location, DiagnosticDescriptor descriptor, string argument) =>
-        new(null, "Mirror", "Mirror", "Mirror", string.Empty, default, new EquatableArray<Problem>([new Problem(descriptor, location, new EquatableArray<string>([argument]))]));
+        new(null, "Mirror", "public", "Mirror", "Mirror", string.Empty, default, new EquatableArray<Problem>([new Problem(descriptor, location, new EquatableArray<string>([argument]))]));
 
     private static MirrorModel Failed(INamedTypeSymbol mirror, INamedTypeSymbol? union, List<Problem> problems) =>
         new(
             mirror.ContainingNamespace.IsGlobalNamespace ? null : mirror.ContainingNamespace.ToDisplayString(),
-            mirror.Name,
+            ClassName(mirror),
+            AccessModifier(mirror),
             mirror.ToDisplayString(TypeFormat),
             Hint(mirror),
             union?.ToDisplayString(TypeFormat) ?? string.Empty,
             default,
             new EquatableArray<Problem>([.. problems]));
 
+    // Containing types are part of the name, so two nested mirrors of the same name never share a file or class.
     private static string Hint(INamedTypeSymbol mirror) =>
-        mirror.ContainingNamespace.IsGlobalNamespace
-            ? mirror.Name
-            : mirror.ContainingNamespace.ToDisplayString() + "." + mirror.Name;
+        mirror.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", string.Empty).Replace('<', '_').Replace('>', '_');
+
+    private static string ClassName(INamedTypeSymbol mirror)
+    {
+        var name = mirror.Name + "Mirror";
+        for (var containing = mirror.ContainingType; containing is not null; containing = containing.ContainingType)
+        {
+            name = containing.Name + name;
+        }
+
+        return name;
+    }
+
+    // The conversions are only as visible as the mirror itself.
+    private static string AccessModifier(INamedTypeSymbol mirror)
+    {
+        for (ISymbol? symbol = mirror; symbol is INamedTypeSymbol type; symbol = type.ContainingType)
+        {
+            if (type.DeclaredAccessibility != Accessibility.Public)
+            {
+                return "internal";
+            }
+        }
+
+        return "public";
+    }
 
     private static string Render(MirrorModel model)
     {
@@ -691,8 +762,8 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             builder.AppendLine();
         }
 
-        builder.Append("/// <summary>Converts <see cref=\"").Append(model.TypeName).Append("\"/> to and from the F# union.</summary>").AppendLine();
-        builder.Append("public static class ").Append(model.TypeName).AppendLine("Mirror");
+        builder.Append("/// <summary>Converts <see cref=\"").Append(model.MirrorType.Replace("global::", string.Empty)).Append("\"/> to and from the F# union.</summary>").AppendLine();
+        builder.Append(model.Accessibility).Append(" static class ").AppendLine(model.ClassName);
         builder.AppendLine("{");
 
         builder.AppendLine("    /// <summary>Converts to the F# union.</summary>");
@@ -701,8 +772,9 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
         builder.AppendLine("        {");
         foreach (var @case in model.Cases)
         {
-            builder.Append("            ").Append(@case.Name);
-            AppendArguments(builder, @case.Fields.Count, static (target, index) => target.Append("var arg").Append(index));
+            // A declaration pattern over the fully qualified case type: it resolves wherever the case is declared,
+            // and reading properties asks nothing more of the case type than its constructor's names.
+            builder.Append("            ").Append(@case.Type).Append(@case.Fields.Count == 0 ? " _" : " @case");
             builder.Append(" => ").Append(model.FSharpType).Append('.');
             if (@case.Fields.Count == 0)
             {
@@ -712,7 +784,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             {
                 builder.Append("New").Append(@case.Name);
                 AppendArguments(builder, @case.Fields.Count, (target, index) =>
-                    target.Append(ConvertToFSharp(@case.Fields[index].Conversion, "arg" + index)));
+                    target.Append(ConvertToFSharp(@case.Fields[index].Conversion, "@case." + @case.Fields[index].Reader)));
             }
 
             builder.AppendLine(",");
@@ -736,9 +808,8 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                     builder.Append(", ");
                 }
 
-                builder.Append(ConvertFromFSharp(
-                    @case.Fields[index].Conversion,
-                    "((" + model.FSharpType + "." + @case.Name + ")value)." + @case.Fields[index].Name));
+                var source = @case.FieldsOnUnion ? "value" : "((" + model.FSharpType + "." + @case.Name + ")value)";
+                builder.Append(ConvertFromFSharp(@case.Fields[index].Conversion, source + "." + @case.Fields[index].Name));
             }
 
             builder.Append(')').AppendLine(",");
@@ -778,16 +849,18 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
 
     private sealed record MirrorModel(
         string? Namespace,
-        string TypeName,
+        string ClassName,
+        string Accessibility,
         string MirrorType,
         string HintName,
         string FSharpType,
         EquatableArray<MirrorCase> Cases,
         EquatableArray<Problem> Problems);
 
-    private sealed record MirrorCase(string Name, string Type, int Tag, EquatableArray<MirrorField> Fields);
+    private sealed record MirrorCase(string Name, string Type, int Tag, bool FieldsOnUnion, EquatableArray<MirrorField> Fields);
 
-    private sealed record MirrorField(string Name, FieldConversion Conversion);
+    // Name is the F# property; Reader is the mirror's property for the same field.
+    private sealed record MirrorField(string Name, string Reader, FieldConversion Conversion);
 
     private enum FieldConversion
     {
@@ -798,7 +871,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
 
     private sealed record Problem(DiagnosticDescriptor Descriptor, LocationInfo Location, EquatableArray<string> Arguments)
     {
-        public Diagnostic ToDiagnostic()
+        public Diagnostic ToDiagnostic(ImmutableArray<SyntaxTree> trees)
         {
             var arguments = new object?[Arguments.Count];
             var index = 0;
@@ -807,7 +880,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                 arguments[index++] = argument;
             }
 
-            return Diagnostic.Create(Descriptor, Location.ToLocation(), arguments);
+            return Diagnostic.Create(Descriptor, Location.ToLocation(trees), arguments);
         }
     }
 }

@@ -83,6 +83,38 @@ public sealed class NonEmptyListTests
     }
 
     [Test]
+    public async Task ListsCompareItemByItem()
+    {
+        var list = new NonEmptyList<string?>("a", null, "c");
+
+        await Assert.That(list.Equals(new NonEmptyList<string?>("a", null, "c"))).IsTrue();
+        await Assert.That(list.GetHashCode()).IsEqualTo(new NonEmptyList<string?>("a", null, "c").GetHashCode());
+        await Assert.That(list.Equals((object)new NonEmptyList<string?>("a", null, "c"))).IsTrue();
+        await Assert.That(list.Equals(new NonEmptyList<string?>("a", null))).IsFalse();
+        await Assert.That(list.Equals(new NonEmptyList<string?>("c", null, "a"))).IsFalse();
+        await Assert.That(list.Equals("a")).IsFalse();
+        await Assert.That(list.Equals(null)).IsFalse();
+    }
+
+    [Test]
+    public async Task AnAppendedListEqualsOneBuiltWhole()
+    {
+        var appended = new NonEmptyList<int>(1).Append(new NonEmptyList<int>(2, 3));
+
+        await Assert.That(appended.Equals(new NonEmptyList<int>(1, 2, 3))).IsTrue();
+        await Assert.That(appended.GetHashCode()).IsEqualTo(new NonEmptyList<int>(1, 2, 3).GetHashCode());
+    }
+
+    [Test]
+    public async Task ConvertedValidationFailuresCompareStructurally()
+    {
+        var first = Validation.Failure<int, string>("a", "b").ToResult();
+        var second = Validation.Failure<int, string>("a", "b").ToResult();
+
+        await Assert.That(first == second).IsTrue();
+    }
+
+    [Test]
     public async Task ValidationEqualityAndRendering()
     {
         var errors = Validation.Failure<int, string>("a", "b");
@@ -90,8 +122,11 @@ public sealed class NonEmptyListTests
         await Assert.That(Validation.Return<int, string>(1)).IsEqualTo(Validation.Return<int, string>(1));
         var sameList = errors;
         await Assert.That(errors == sameList).IsTrue();
-        await Assert.That(errors == Validation.Failure<int, string>("a", "b")).IsFalse();
+        await Assert.That(errors == Validation.Failure<int, string>("a", "b")).IsTrue();
+        await Assert.That(errors.GetHashCode()).IsEqualTo(Validation.Failure<int, string>("a", "b").GetHashCode());
+        await Assert.That(errors == Validation.Failure<int, string>("b", "a")).IsFalse();
         await Assert.That(errors.ToString()).IsEqualTo("Failure(a, b)");
         await Assert.That(Validation.Return<int, string>(1).ToString()).IsEqualTo("Success(1)");
+        await Assert.That(Validation.Return<string?, string>(null).ToString()).IsEqualTo("Success(null)");
     }
 }
