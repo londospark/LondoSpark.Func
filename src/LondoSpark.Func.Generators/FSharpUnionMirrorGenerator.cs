@@ -25,6 +25,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
 {
     private const string AttributeMetadataName = "LondoSpark.Func.MirrorFSharpUnionAttribute";
     private const string CompilationMappingMetadataName = "Microsoft.FSharp.Core.CompilationMappingAttribute";
+    private const string FSharpAdapterMetadataName = "LondoSpark.Func.FSharp.FSharpOptionExtensions";
 
     private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat;
 
@@ -139,6 +140,15 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
         isEnabledByDefault: true,
         description: "F# marks a union with CompilationMappingAttribute, which only resolves when FSharp.Core is referenced.");
 
+    internal static readonly DiagnosticDescriptor MissingFSharpAdapter = new(
+        "LSF0108",
+        "Project does not reference LondoSpark.Func.FSharp",
+        "Case '{0}' holds an F# option, which converts through LondoSpark.Func.FSharp; reference that package",
+        "Usage",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "An option payload becomes Option<T>, and the generated conversion calls the F# adapter's ToOption and ToFSharpOption.");
+
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -182,7 +192,14 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             return Failed(mirror, union, problems);
         }
 
-        if (context.SemanticModel.Compilation.GetTypeByMetadataName(CompilationMappingMetadataName) is null)
+        var compilation = context.SemanticModel.Compilation;
+        var payloads = new Payloads(
+            compilation.GetTypeByMetadataName("LondoSpark.Func.Option`1"),
+            compilation.GetTypeByMetadataName("Microsoft.FSharp.Core.FSharpOption`1"),
+            compilation.GetTypeByMetadataName("Microsoft.FSharp.Core.FSharpValueOption`1"),
+            compilation.GetTypeByMetadataName(FSharpAdapterMetadataName) is not null);
+
+        if (compilation.GetTypeByMetadataName(CompilationMappingMetadataName) is null)
         {
             problems.Add(new Problem(MissingFSharpCore, location, new EquatableArray<string>([])));
             return Failed(mirror, union, problems);
@@ -275,6 +292,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
         }
 
         var modelCases = ImmutableArray.CreateBuilder<MirrorCase>(cases.Length);
+        var adapterReported = false;
         foreach (var (name, tag) in cases)
         {
             var caseType = declared[name];
@@ -310,8 +328,11 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             {
                 var field = fields[index];
                 var declaredField = declaredFields.Value[index];
+                var conversion = payloads.Classify(field.Type);
 
-                if (field.Nullable != NullableAnnotation.NotAnnotated)
+                // An F# option represents None as a null reference, and the conversion to Option<T> absorbs that,
+                // so an option payload is the one reference payload whose nullability is already handled.
+                if (conversion == FieldConversion.None && field.Nullable != NullableAnnotation.NotAnnotated)
                 {
                     problems.Add(new Problem(NullablePayload, location, new EquatableArray<string>([name, field.Type.ToDisplayString(MessageFormat)])));
                 }
@@ -334,7 +355,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                     continue;
                 }
 
-                if (field.Display != declaredField.Display)
+                if (!payloads.Matches(field.Type, declaredField.Type))
                 {
                     mismatches.Add($"field {index} is '{field.Display}' in F# but '{declaredField.Display}' in the mirror");
                 }
@@ -343,9 +364,15 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                     mismatches.Add($"field {index} is named '{field.Name}' in F# but '{declaredField.Name}' in the mirror");
                 }
 
-                if (!IsContainable(field.Type))
+                if (!payloads.IsContainable(field.Type))
                 {
                     mismatches.Add($"'{field.Display}' is not a supported payload type");
+                }
+
+                if (conversion != FieldConversion.None && !payloads.HasAdapter && !adapterReported)
+                {
+                    adapterReported = true;
+                    problems.Add(new Problem(MissingFSharpAdapter, location, new EquatableArray<string>([name])));
                 }
             }
 
@@ -362,7 +389,7 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                 name,
                 caseType.ToDisplayString(TypeFormat),
                 tag,
-                new EquatableArray<MirrorField>([.. fields.Select(static field => new MirrorField(field.Name))])));
+                new EquatableArray<MirrorField>([.. fields.Select(field => new MirrorField(field.Name, payloads.Classify(field.Type)))])));
         }
 
         return problems.Any(static problem => problem.Descriptor.DefaultSeverity == DiagnosticSeverity.Error)
@@ -551,16 +578,84 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             && name.StartsWith("Item", StringComparison.Ordinal)
             && name.Skip(4).All(static character => character is >= '0' and <= '9'));
 
-    private static bool IsContainable(ITypeSymbol type)
-    {
-        if (type is not INamedTypeSymbol named || named.IsGenericType)
+    private static string ConvertToFSharp(FieldConversion conversion, string argument) =>
+        conversion switch
         {
+            FieldConversion.Option => "global::LondoSpark.Func.FSharp.FSharpOptionExtensions.ToFSharpOption(" + argument + ")",
+            FieldConversion.ValueOption => "global::LondoSpark.Func.FSharp.FSharpOptionExtensions.ToFSharpValueOption(" + argument + ")",
+            _ => argument
+        };
+
+    private static string ConvertFromFSharp(FieldConversion conversion, string expression) =>
+        conversion == FieldConversion.None
+            ? expression
+            : "global::LondoSpark.Func.FSharp.FSharpOptionExtensions.ToOption(" + expression + ")";
+
+    // An F# option payload crosses as the library's Option<T>, through the F# adapter.
+    private sealed class Payloads(
+        INamedTypeSymbol? option,
+        INamedTypeSymbol? fsharpOption,
+        INamedTypeSymbol? fsharpValueOption,
+        bool hasAdapter)
+    {
+        public bool HasAdapter => hasAdapter;
+
+        public FieldConversion Classify(ITypeSymbol type) =>
+            Is(fsharpOption, type) ? FieldConversion.Option
+            : Is(fsharpValueOption, type) ? FieldConversion.ValueOption
+            : FieldConversion.None;
+
+        public bool Matches(ITypeSymbol fsharp, ITypeSymbol declared)
+        {
+            if (!TryElement(fsharp, out var element))
+            {
+                return SymbolEqualityComparer.Default.Equals(fsharp, declared);
+            }
+
+            return option is not null
+                && declared is INamedTypeSymbol { TypeArguments.Length: 1 } named
+                && SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, option)
+                && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], element);
+        }
+
+        public bool IsContainable(ITypeSymbol type, int depth = 0)
+        {
+            if (depth > 4)
+            {
+                return false;
+            }
+
+            if (TryElement(type, out var element))
+            {
+                return IsContainable(element, depth + 1);
+            }
+
+            if (type is not INamedTypeSymbol named || named.IsGenericType)
+            {
+                return false;
+            }
+
+            return named.SpecialType == SpecialType.System_String
+                || named.TypeKind == TypeKind.Enum
+                || (named.IsValueType && !IsFSharpUnion(named));
+        }
+
+        private bool TryElement(ITypeSymbol type, out ITypeSymbol element)
+        {
+            if (type is INamedTypeSymbol { TypeArguments.Length: 1 } named
+                && (Is(fsharpOption, named) || Is(fsharpValueOption, named)))
+            {
+                element = named.TypeArguments[0];
+                return true;
+            }
+
+            element = type;
             return false;
         }
 
-        return named.SpecialType == SpecialType.System_String
-            || named.TypeKind == TypeKind.Enum
-            || (named.IsValueType && !IsFSharpUnion(named));
+        private static bool Is(INamedTypeSymbol? definition, ITypeSymbol type) =>
+            definition is not null
+            && SymbolEqualityComparer.Default.Equals((type as INamedTypeSymbol)?.OriginalDefinition, definition);
     }
 
     private static MirrorModel Invalid(LocationInfo location, DiagnosticDescriptor descriptor, string argument) =>
@@ -613,7 +708,8 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
             else
             {
                 builder.Append("New").Append(@case.Name);
-                AppendArguments(builder, @case.Fields.Count, static (target, index) => target.Append("arg").Append(index));
+                AppendArguments(builder, @case.Fields.Count, (target, index) =>
+                    target.Append(ConvertToFSharp(@case.Fields[index].Conversion, "arg" + index)));
             }
 
             builder.AppendLine(",");
@@ -637,9 +733,9 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
                     builder.Append(", ");
                 }
 
-                builder
-                    .Append("((").Append(model.FSharpType).Append('.').Append(@case.Name).Append(")value).")
-                    .Append(@case.Fields[index].Name);
+                builder.Append(ConvertFromFSharp(
+                    @case.Fields[index].Conversion,
+                    "((" + model.FSharpType + "." + @case.Name + ")value)." + @case.Fields[index].Name));
             }
 
             builder.Append(')').AppendLine(",");
@@ -688,7 +784,14 @@ public sealed class FSharpUnionMirrorGenerator : IIncrementalGenerator
 
     private sealed record MirrorCase(string Name, string Type, int Tag, EquatableArray<MirrorField> Fields);
 
-    private sealed record MirrorField(string Name);
+    private sealed record MirrorField(string Name, FieldConversion Conversion);
+
+    private enum FieldConversion
+    {
+        None,
+        Option,
+        ValueOption
+    }
 
     private sealed record Problem(DiagnosticDescriptor Descriptor, LocationInfo Location, EquatableArray<string> Arguments)
     {

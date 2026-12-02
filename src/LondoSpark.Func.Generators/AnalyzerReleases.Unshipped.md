@@ -10,6 +10,7 @@ LSF0104 | Usage | Error | A monad transformer is a partial record struct wrappin
 LSF0105 | Usage | Error | A monad transformer over an unknown outer monad declares Pure
 LSF0106 | Usage | Error | A union mirror is a value-type union declaration
 LSF0107 | Usage | Error | The project mirrors an F# union, so it references FSharp.Core
+LSF0108 | Usage | Error | An option payload converts through LondoSpark.Func.FSharp
 LSF0110 | Usage | Error | The type a mirror names is an F# union
 LSF0111 | Usage | Error | A mirror declares every F# case
 LSF0112 | Usage | Error | A mirror declares no case the F# union lacks
