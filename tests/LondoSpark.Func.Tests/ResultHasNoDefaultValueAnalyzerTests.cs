@@ -214,6 +214,32 @@ public sealed class ResultHasNoDefaultValueAnalyzerTests
         await AssertSingleDiagnostic(diagnostics, "no zero value");
     }
 
+    [Test]
+    public async Task AnalyzerReportsDefaultMirroredUnion()
+    {
+        var diagnostics = await AnalyzeAsync(
+            """
+            using LondoSpark.Func;
+
+            public sealed record Case(int Value);
+
+            [MirrorFSharpUnion(typeof(string))]
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct Mirrored
+            {
+                public Mirrored(Case value) => Value = value;
+                public object? Value { get; }
+            }
+
+            public static class Sample
+            {
+                public static Mirrored Value() => default;
+            }
+            """);
+
+        await AssertSingleDiagnostic(diagnostics, "conversion from the F# union");
+    }
+
     private static async Task AssertSingleDiagnostic(ImmutableArray<Diagnostic> diagnostics, string expectedMessage)
     {
         var matching = diagnostics
